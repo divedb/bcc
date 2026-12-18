@@ -14,8 +14,8 @@ namespace bcc::ir {
 ///        address (type `ptr`). Owns its arguments and blocks.
 class Function final : public GlobalValue {
  public:
-  Function(const Type* ptr_type, std::string name,
-           const FunctionType* fn_type, Linkage linkage)
+  Function(const Type* ptr_type, std::string name, const FunctionType* fn_type,
+           Linkage linkage)
       : GlobalValue(ValueKind::kFunction, ptr_type, std::move(name), linkage),
         fn_type_(fn_type) {
     const auto& params = fn_type->GetParams();
@@ -47,6 +47,7 @@ class Function final : public GlobalValue {
   const std::vector<std::unique_ptr<BasicBlock>>& GetBlocks() const noexcept {
     return blocks_;
   }
+
   BasicBlock* GetEntryBlock() const noexcept {
     return blocks_.empty() ? nullptr : blocks_.front().get();
   }

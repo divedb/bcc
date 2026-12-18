@@ -50,14 +50,14 @@ class Value {
   const T* As() const noexcept {
     return T::ClassOf(this) ? static_cast<const T*>(this) : nullptr;
   }
+
   template <typename T>
   T* As() noexcept {
     return T::ClassOf(this) ? static_cast<T*>(this) : nullptr;
   }
 
  protected:
-  Value(ValueKind kind, const Type* type)
-      : value_kind_(kind), type_(type) {}
+  Value(ValueKind kind, const Type* type) : value_kind_(kind), type_(type) {}
 
  private:
   ValueKind value_kind_;
@@ -175,8 +175,7 @@ class ConstantAggregateZero final : public Constant {
 class ConstantString final : public Constant {
  public:
   ConstantString(const ArrayType* type, std::string bytes)
-      : Constant(ValueKind::kConstantString, type),
-        bytes_(std::move(bytes)) {}
+      : Constant(ValueKind::kConstantString, type), bytes_(std::move(bytes)) {}
 
   const std::string& GetBytes() const noexcept { return bytes_; }
 
@@ -241,13 +240,15 @@ class GlobalValue : public Constant {
 ///        declaration (`external global`).
 class GlobalVariable final : public GlobalValue {
  public:
-  GlobalVariable(const Type* ptr_type, std::string name,
-                 const Type* value_type, const Constant* initializer,
-                 Linkage linkage, bool is_const, uint64_t align)
+  GlobalVariable(const Type* ptr_type, std::string name, const Type* value_type,
+                 const Constant* initializer, Linkage linkage, bool is_const,
+                 uint64_t align)
       : GlobalValue(ValueKind::kGlobalVariable, ptr_type, std::move(name),
                     linkage),
-        value_type_(value_type), initializer_(initializer),
-        is_const_(is_const), align_(align) {}
+        value_type_(value_type),
+        initializer_(initializer),
+        is_const_(is_const),
+        align_(align) {}
 
   const Type* GetValueType() const noexcept { return value_type_; }
   const Constant* GetInitializer() const noexcept { return initializer_; }

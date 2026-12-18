@@ -20,9 +20,30 @@ class Module {
   Module(const Module&) = delete;
   Module& operator=(const Module&) = delete;
 
+  /// \brief The context that owns and uniques all types and constants in
+  ///        this module.
   IRContext& GetContext() noexcept { return ctx_; }
   const IRContext& GetContext() const noexcept { return ctx_; }
 
+  /// \brief Appends a global variable to the module and returns it. The
+  ///        module takes ownership; the returned pointer stays valid for the
+  ///        module's lifetime. Callers are responsible for keeping names
+  ///        unique — no deduplication is done here (GetOrCreateGlobal in
+  ///        codegen handles that).
+  ///
+  /// \param name        The symbol name, without '@' (e.g. "x", ".str.0").
+  /// \param value_type  The type of the stored object (prints after
+  ///                    `global`/`constant`), e.g. `i32` or `[4 x i8]`.
+  /// \param initializer The constant initializer, or null for a declaration
+  ///                    (prints as `external global`); may be attached later
+  ///                    via GlobalVariable::SetInitializer.
+  /// \param linkage     External/internal/private visibility.
+  /// \param is_const    True prints `constant` instead of `global` (from a
+  ///                    const-qualified C object or a string literal).
+  /// \param align       Byte alignment printed after the initializer; comes
+  ///                    from the AST, not from the IR type.
+  /// \return The new GlobalVariable; as a Value it is the object's address
+  /// (type `ptr`), usable directly as an operand.
   GlobalVariable* CreateGlobal(std::string name, const Type* value_type,
                                const Constant* initializer, Linkage linkage,
                                bool is_const, uint64_t align) {
@@ -31,40 +52,66 @@ class Module {
         linkage, is_const, align);
     GlobalVariable* raw = gv.get();
     globals_.push_back(std::move(gv));
+
     return raw;
   }
 
+  /// \brief Appends a function to the module and returns it. The module
+  ///        takes ownership; the returned pointer stays valid for the
+  ///        module's lifetime. The function starts out as a declaration —
+  ///        blocks are appended by codegen to turn it into a definition.
+  ///        No name deduplication is done here.
+  ///
+  /// \param name     The symbol name, without '@' (e.g. "main", "printf").
+  /// \param fn_type  The function signature (return type, parameter types,
+  ///                 variadic flag); also determines the Argument list.
+  /// \param linkage  External/internal/private visibility (`static` C
+  ///                 functions are internal).
+  /// \return The new Function; as a Value it is the function's address
+  ///         (type `ptr`).
   Function* CreateFunction(std::string name, const FunctionType* fn_type,
                            Linkage linkage) {
-    auto f = std::make_unique<Function>(ctx_.GetPointerType(),
-                                        std::move(name), fn_type, linkage);
+    auto f = std::make_unique<Function>(ctx_.GetPointerType(), std::move(name),
+                                        fn_type, linkage);
     Function* raw = f.get();
     functions_.push_back(std::move(f));
+
     return raw;
   }
 
-  /// First function with the given name, or null.
+  /// \brief Finds a function by symbol name.
+  ///
+  /// \param name The name passed to CreateFunction, without '@'.
+  /// \return The first Function with that name, or null if none exists.
   Function* GetFunction(std::string_view name) const noexcept {
     for (const auto& f : functions_) {
       if (f->GetName() == name) return f.get();
     }
+
     return nullptr;
   }
 
-  /// First global variable with the given name, or null.
+  /// \brief Finds a global variable by symbol name.
+  ///
+  /// \param name The name passed to CreateGlobal, without '@'.
+  /// \return The first GlobalVariable with that name, or null if none exists.
   GlobalVariable* GetGlobal(std::string_view name) const noexcept {
     for (const auto& g : globals_) {
       if (g->GetName() == name) return g.get();
     }
+
     return nullptr;
   }
 
+  /// \brief All global variables in creation order (the printer's
+  ///        emission order).
   const std::vector<std::unique_ptr<GlobalVariable>>& GetGlobals()
       const noexcept {
     return globals_;
   }
-  const std::vector<std::unique_ptr<Function>>& GetFunctions()
-      const noexcept {
+
+  /// \brief All functions in creation order (the printer's emission order).
+  const std::vector<std::unique_ptr<Function>>& GetFunctions() const noexcept {
     return functions_;
   }
 
