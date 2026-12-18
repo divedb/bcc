@@ -25,6 +25,21 @@ class Function final : public GlobalValue {
     }
   }
 
+  /// Drops every instruction's operand links (LLVM
+  /// Function::dropAllReferences). Idempotent.
+  void DropAllReferences() {
+    for (const auto& bb : blocks_) {
+      for (const auto& inst : bb->GetInstructions()) {
+        inst->DropAllReferences();
+      }
+    }
+  }
+
+  /// Runs DropAllReferences before block and argument destruction, so no
+  /// use-list write ever targets a dying value (blocks are destroyed
+  /// before the arguments they may reference).
+  ~Function() { DropAllReferences(); }
+
   const FunctionType* GetFunctionType() const noexcept { return fn_type_; }
   const Type* GetReturnType() const noexcept {
     return fn_type_->GetReturnType();

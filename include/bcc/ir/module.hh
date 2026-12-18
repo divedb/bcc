@@ -20,6 +20,14 @@ class Module {
   Module(const Module&) = delete;
   Module& operator=(const Module&) = delete;
 
+  /// Unlinks every operand of every instruction in every function before
+  /// any function dies: functions_ is destroyed element-wise, and a
+  /// cross-function operand (a call) must not touch the freed memory of
+  /// an already-destroyed callee during its own teardown.
+  ~Module() {
+    for (const auto& f : functions_) f->DropAllReferences();
+  }
+
   /// \brief The context that owns and uniques all types and constants in
   ///        this module.
   IRContext& GetContext() noexcept { return ctx_; }

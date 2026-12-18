@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cassert>
 #include <memory>
 #include <vector>
 
@@ -17,6 +18,15 @@ class BasicBlock final : public Value {
   explicit BasicBlock(std::string name_hint)
       : Value(ValueKind::kBasicBlock, nullptr) {
     SetName(std::move(name_hint));
+  }
+
+  /// Drops every instruction's operand links (so sibling values' use
+  /// lists are not touched after this block's instructions die), then
+  /// asserts the block is no longer anyone's branch target: callers
+  /// redirect edges first (RAUW on the block).
+  ~BasicBlock() {
+    for (const auto& inst : insts_) inst->DropAllReferences();
+    assert(UseEmpty() && "basic block destroyed while still a branch target");
   }
 
   Function* GetParent() const noexcept { return parent_; }

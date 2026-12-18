@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 
+#include "bcc/ir/use.hh"
 #include "bcc/ir/value.hh"
 
 namespace bcc::ir {
@@ -66,22 +67,33 @@ enum class Opcode : uint8_t {
 /// The LLVM mnemonic for \p op ("add", "icmp", ...; kCondBr prints as "br").
 std::string_view GetOpcodeName(Opcode op) noexcept;
 
-/// \brief Base of all instructions. Operands are unowned Value pointers
-///        (everything is owned by the IRContext, a Function, or a
-///        BasicBlock); there are no use lists — this IR has no optimizer.
+/// \brief Base of all instructions. Operands are Use records: unowned
+///        Value pointers plus intrusive use-list links, so def-use edges
+///        exist in both directions and Value::ReplaceAllUsesWith /
+///        Value::UseEmpty work (LLVM's User shape). Phi operands keep the
+///        interleaved [value, block, value, block, ...] layout inside the
+///        Use vector.
 class Instruction : public Value {
  public:
+  Instruction(Opcode opcode, const Type* type,
+              std::vector<const Value*> operands);
+
+  /// Unlinks all operand uses first, then asserts nobody uses this
+  /// instruction anymore (erase paths must RAUW or drop uses first).
+  ~Instruction() override;
+
   Opcode GetOpcode() const noexcept { return opcode_; }
   BasicBlock* GetParent() const noexcept { return parent_; }
   void SetParent(BasicBlock* bb) noexcept { parent_ = bb; }
 
-  const std::vector<const Value*>& GetOperands() const noexcept {
-    return operands_;
-  }
-  const Value* GetOperand(unsigned i) const noexcept { return operands_[i]; }
+  const Value* GetOperand(unsigned i) const noexcept { return uses_[i].Get(); }
   unsigned GetNumOperands() const noexcept {
-    return static_cast<unsigned>(operands_.size());
+    return static_cast<unsigned>(uses_.size());
   }
+
+  /// Unlink every operand from its value's use list (LLVM
+  /// User::dropAllReferences). Idempotent; operands stay readable.
+  void DropAllReferences();
 
   bool IsTerminator() const noexcept {
     return opcode_ == Opcode::kBr || opcode_ == Opcode::kCondBr ||
@@ -100,18 +112,18 @@ class Instruction : public Value {
   }
 
  protected:
-  Instruction(Opcode opcode, const Type* type,
-              std::vector<const Value*> operands)
-      : Value(ValueKind::kInstruction, type), opcode_(opcode),
-        operands_(std::move(operands)) {}
-
-  void AddOperand(const Value* v) { operands_.push_back(v); }
-  void SetOperand(unsigned i, const Value* v) { operands_[i] = v; }
+  /// Appends an operand, relinking the use list around the potential
+  /// vector relocation (O(n); only phi AddIncoming, switch AddCase and
+  /// GEP/call construction grow operands after the constructor).
+  void AddOperand(const Value* v);
+  /// Retarget operand \p i; maintains both use lists.
+  void SetOperand(unsigned i, const Value* v) { uses_[i].Set(v); }
 
  private:
   Opcode opcode_;
   BasicBlock* parent_ = nullptr;
-  std::vector<const Value*> operands_;
+  /// Use order == operand order (GetOperand(i) == uses_[i].Get()).
+  std::vector<Use> uses_;
 };
 
 /// \brief `alloca T, align A`. Result type is `ptr`.

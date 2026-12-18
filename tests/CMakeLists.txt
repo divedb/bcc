@@ -67,11 +67,22 @@ target_link_libraries(bcc_as_test
 add_subdirectory(regression/preprocessor)
 add_subdirectory(regression/lexer)
 
+add_executable(bcc_ir_test
+  unittest/ir/use_list_test.cc
+)
+
+target_link_libraries(bcc_ir_test
+  PRIVATE
+    bcc_ir
+    GTest::gtest_main
+)
+
 include(GoogleTest)
 gtest_discover_tests(bcc_basic_test)
 gtest_discover_tests(bcc_lex_test)
 gtest_discover_tests(bcc_pp_test)
 gtest_discover_tests(bcc_as_test)
+gtest_discover_tests(bcc_ir_test)
 
 add_executable(bcc_frontend_test
   unittest/frontend/builtin_headers_test.cc

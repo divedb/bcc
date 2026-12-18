@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "bcc/ir/type.hh"
+#include "bcc/ir/use.hh"
 
 namespace bcc::ir {
 
@@ -56,13 +57,37 @@ class Value {
     return T::ClassOf(this) ? static_cast<T*>(this) : nullptr;
   }
 
+  //===--------------------------------------------------------------------===//
+  // Use lists (def-use edges, both directions).
+  //===--------------------------------------------------------------------===//
+
+  /// Whether no instruction uses this value. O(1).
+  bool UseEmpty() const noexcept { return use_list_ == nullptr; }
+
+  /// Head of the intrusive use list (most recently linked first); iterate
+  /// with Use::GetNext(). Read the user via Use::GetUser().
+  const Use* UseBegin() const noexcept { return use_list_; }
+  Use* UseBegin() noexcept { return use_list_; }
+
+  /// Replace every reference to this value with \p to. The primitive every
+  /// IR transformation is built from. No-op when \p to is this. Debug-
+  /// asserts type compatibility (equal types, or both branch targets).
+  /// Const because it mutates the use graph, not the value itself — so it
+  /// applies to constants (uniqued, immortal) as well.
+  void ReplaceAllUsesWith(const Value* to) const;
+
  protected:
   Value(ValueKind kind, const Type* type) : value_kind_(kind), type_(type) {}
 
  private:
+  friend class Use;
+
   ValueKind value_kind_;
   const Type* type_;
   std::string name_;
+  /// Operands are const Value* throughout this IR, so the use list is
+  /// mutated through const values too — hence mutable (as in LLVM).
+  mutable Use* use_list_ = nullptr;
 };
 
 class Function;

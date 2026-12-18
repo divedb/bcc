@@ -1,8 +1,41 @@
 #include "bcc/ir/instruction.hh"
 
+#include <cassert>
+
 #include "bcc/ir/basic_block.hh"
 
 namespace bcc::ir {
+
+Instruction::Instruction(Opcode opcode, const Type* type,
+                         std::vector<const Value*> operands)
+    : Value(ValueKind::kInstruction, type), opcode_(opcode) {
+  // Reserve first so the Use nodes link in at their final addresses (the
+  // use lists point into this vector).
+  uses_.reserve(operands.size());
+  for (unsigned i = 0; i < operands.size(); ++i) {
+    uses_.emplace_back();
+    uses_.back().Init(this, i, operands[i]);
+  }
+}
+
+Instruction::~Instruction() {
+  DropAllReferences();
+  assert(UseEmpty() && "instruction destroyed while still in use");
+}
+
+void Instruction::DropAllReferences() {
+  for (Use& u : uses_) u.Detach();
+}
+
+void Instruction::AddOperand(const Value* v) {
+  // The vector may relocate existing Use nodes (intrusive-list nodes), so
+  // detach them all before growing and re-attach afterwards.
+  for (Use& u : uses_) u.Detach();
+  const unsigned idx = static_cast<unsigned>(uses_.size());
+  uses_.emplace_back();
+  uses_.back().Init(this, idx, v);
+  for (Use& u : uses_) u.Attach();
+}
 
 std::string_view GetOpcodeName(Opcode op) noexcept {
   switch (op) {
