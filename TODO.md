@@ -1,7 +1,15 @@
 # IR 设计 C 特性覆盖评估
 
 > 评估对象:`ir.md` + `include/bcc/ir/`(type/value/instruction/module/function/ir_context)+ `src/codegen/` 实现。
-> 结论：对当前 AST/Sema 支持的 C 子集够用;以下是补齐完整 C 覆盖所需的缺口清单,按优先级排列。
+> 结论:对当前 AST/Sema 支持的 C 子集够用;以下是补齐完整 C 覆盖所需的缺口清单,按优先级排列。
+>
+> **2026-12-19 clang 24 实测对照更新**:全部条目已用本地构建的 clang
+> (`/home/gc/llvm-project/build/bin/clang`,24.0.0git,`-std=c11 -O0 -S -emit-llvm`)
+> 逐特性对照验证,clang 的 IR 形态已标注在各条目内(标记 **clang:** 的行)。
+> 对照脚本(特性测试组)在 `~/c11gap/*.c`。文档基线原为 23.1.8,token dump
+> 级可能有少量版本偏差,IR 构造层面无影响。
+> 相关文档:`docs/llvm_comparison/opt/infra/ir-extensions-roadmap.md`(优化器视角的 volatile/
+> atomic/属性设计,§3.2/§3.3)与本清单相互印证。
 
 ## 已 cover 的部分(无需动作)
 
@@ -17,87 +25,219 @@
 - `_Generic`/`_Static_assert`/`sizeof`/`_Alignof`(Sema 期消化)
 - `_Alignas`(alloca/global/load/store 均带 align)
 - `const`/`restrict`/`register`(Sema 消化 / hint)
+- **实测对照组(2026-12-19)**:`_Alignas`/`_Generic`/`_Static_assert`/`?:`
+  对照 clang 输出无缺口 ✓
 
-## 表达力缺口(IR 需要加东西)
+---
 
-### 1. ConstantExpr(最实际的硬伤)
+## P0 — 静默语义错误(最优先:比硬错误危险,产出错误代码而不报错)
 
-Value 体系里没有 `ConstantExpr`,带偏移/强转的静态初始化器目前报
-`err_codegen_cannot_compile`:
+### 1. volatile(load/store 无 volatile 标志)
 
-- `int *p = &arr[3];`、`int *p = &s.f;` —— `src/codegen/constant_emitter.cc:358`
+`volatile int` 读写按普通访存降级(`ir.md` §1.4 已标 future work)。
+MMIO / sig_atomic_t 场景语义错误。
+
+- **clang**:`load volatile i32, ptr @hw_reg` / `store volatile`
+- **bcc 实测**:普通 `load`/`store`,无任何标志
+- 改动小:`LoadInst`/`StoreInst` 各加一个 bool,printer 输出 `volatile` 关键字
+- codegen:Sema 的 `Qualifiers::kVolatile` 透传到 CreateLoad/CreateStore
+
+### 2. `_Atomic`(无 atomic 指令族)
+
+`Qualifiers::kAtomic` 位已存在,IR 无对应物;多线程语义静默降错。
+`stdatomic.h` 也不在内建头列表(`lib/Headers/` 只有 9 个 freestanding 头)。
+
+- **clang**:`load atomic i32, ..., align 4, seq_cst` / `store atomic` /
+  `atomicrmw add ptr, seq_cst` / `fence seq_cst`;CAS 走 `cmpxchg`
+- **bcc 实测**:`_Atomic int` 按普通 `load`/`store` 降级(头文件缺失,
+  手写 `_Atomic int *p` 参数形式可 parse、静默降级)
+- 需要:load/store 的 atomic + memory-order 标志;`atomicrmw`(11 种 op)、
+  `cmpxchg`、`fence` 三条指令;内建 `stdatomic.h`
+- 合规捷径:预定义 `__STDC_NO_ATOMICS__=1` 把它变诚实拒绝
+
+---
+
+## P1 — 表达力硬缺口(能 parse / 该支持但直接报错)
+
+### 3. ConstantExpr(最实际的硬伤)
+
+带偏移/强转的静态初始化器目前 Sema 先挡
+("initializer element is not a compile-time constant"),
+codegen 层同样降不下来(`src/codegen/constant_emitter.cc:338`):
+
+- `int *p = &arr[3];`、`int *p = &s.f;` —— `constant_emitter.cc` 地址 relocation
 - `int *p = (int*)0x1000;` —— `constant_emitter.cc:338`("no inttoptr constant exprs")
 
-需要加 constant GEP / inttoptr / ptrtoint(可顺带 bitcast)常量节点。
+- **clang**:`@p = global ptr getelementptr (i8, ptr @arr, i64 12)`、
+  `@r = global ptr getelementptr (i8, ptr @s, i64 8)`、
+  `@v = global ptr inttoptr (i64 4096 to ptr)`
+- 需要:constant GEP / inttoptr / ptrtoint(可顺带 bitcast)常量节点;
+  Sema 常量求值(`sema_init.cc` 已识别"地址±整数常量"形态)与 codegen 两层打通
+- 连带问题:union 固定降成 `{[size x i8]}`,含指针成员的常量初始化
+  (`union u = { .p = &x };`)序列化不了 relocation(`constant_emitter.cc`
+  头部注释已列)。修法:union 存储类型按初始化器选成员类型(参考 Clang
+  `CGRecordLayoutBuilder`),或靠 ConstantExpr
 
-连带问题:union 固定降成 `{[size x i8]}`,含指针成员的常量初始化
-(`union u = { .p = &x };`)序列化不了 relocation
-(`constant_emitter.cc` 头部注释已列此限制)。修法:union 存储类型按初始化器
-选成员类型(参考 Clang `CGRecordLayoutBuilder`),或靠 ConstantExpr。
-
-### 2. 变参函数定义(va_arg)
+### 4. 变参函数定义(va_arg)
 
 类型系统能表达 `(...)`,可以*调用* variadic 函数,但没有 `va_arg`
-指令/内建 → 无法*定义*读 `...` 的函数。
+指令/内建 → 无法*定义*读 `...` 的函数。`lib/Headers/stdarg.h` 是存根
+(第 7 行注释明确 va_start/va_arg/va_end/va_copy 未降级)。
 
-方案 A(推荐):加 `kVAArg` 指令(对应 LLVM `va_arg`)。
-方案 B:codegen 里手动展开 SysV `va_list` 结构(gp_offset/fp_offset/
-reg_save_area/overflow_arg_area),可行但把 ABI 细节塞进 codegen。
+- **clang**:`call void @llvm.va_start.p0(ptr %6)` / `llvm.va_end` intrinsics
+  (+ `va_arg` 指令,现代 clang 亦走 intrinsic 展开)
+- **bcc 实测**:`va_start` 报"call to undeclared function"
+- 方案 A(推荐,同 LLVM):intrinsics 机制 + `llvm.va_start/va_end` +
+  `kVAArg` 指令(对应 LLVM `va_arg`)
+- 方案 B:codegen 手动展开 SysV `va_list` 结构(gp_offset/fp_offset/
+  reg_save_area/overflow_arg_area)—— 把 ABI 细节塞进 codegen,不推荐
 
-### 3. VLA
+### 5. VLA
 
-`AllocaInst` 没有元素个数操作数;`VariableArrayType` 目前降级为 `[0 x T]`
+`AllocaInst` 没有元素个数操作数;`VariableArrayType` 降级为 `[0 x T]`
 占位(`codegen_types.cc:52-57`),`codegen_function.cc:101` 直接报
 `err_codegen_cannot_compile`。
 
-要 cover 需:`alloca T, i64 %n` 动态数组操作数 + 作用域退出的 stack
-管理(stacksave/stackrestore 或等价物)。
-
-合规捷径:C11 允许 `__STDC_NO_VLA__=1` 声明不支持,维持现状也合法。
-
-### 4. volatile
-
-load/store 无 volatile 标志,目前按普通访问降级(`ir.md` §1.4 已标
-future work)。无优化器时基本等价,但位域 RMW 合并等场景语义上不严格。
-
-改动小:`LoadInst`/`StoreInst` 各加一个 bool,printer 输出 `volatile` 关键字。
-
-### 5. `_Atomic`
-
-`Qualifiers::kAtomic` 位已存在,IR 无对应物;目前按普通访问降级,多线程
-语义会被悄悄降错。
-
-需要:atomic load/store 标志 + `atomicrmw`/`cmpxchg`/`fence` 指令族。
-合规捷径:`__STDC_NO_ATOMICS__=1`。
+- **clang**:`%a = alloca i32, i64 %n` + `llvm.stacksave` / `llvm.stackrestore`
+  (作用域退出恢复栈指针)
+- 需要:`alloca T, i64 %n` 动态操作数 + stacksave/stackrestore(依赖
+  intrinsics 机制,见 §8.1)
+- 合规捷径:声明 `__STDC_NO_VLA__=1`(C11 允许)
 
 ### 6. `_Thread_local`
 
-两端都缺:lexer 有 `kThreadLocal` token 但 parser 没接进 `StorageClass`;
-IR 的 `GlobalVariable` 没有 TLS 标志。需要:parser 认 storage-class
-specifier → `GlobalVariable` 加 thread-local 属性,printer 输出
-`thread_local` / TLS model。
+两端都缺:lexer 有 `kThreadLocal` token 但 parser 没接进 `StorageClass`
+(`src/parse/` 无任何 ThreadLocal 处理);`GlobalVariable` 没有 TLS 标志。
 
-## 精度 / ABI 偏差(文档已声明,暂不动)
+- **clang**:`@counter = thread_local global i32 0` /
+  `thread_local localdynamic` 等 TLS model
+- **bcc 实测**:`_Thread_local int counter;` 报 "expected declaration"
+- 需要:parser 认 storage-class specifier → `GlobalVariable` 加
+  thread-local 属性,printer 输出 `thread_local`(TLS model 后续按需)
 
-- `long double` → `double`:丢 x87 80-bit;IR 只有 float/double 两种 FP。
-  完整支持需扩展 FP TypeKind(如 x86_fp80)。
-- struct 按值传参/返回直接传聚合值:自洽,但不能和外部按值聚合 ABI
-  (sret/byval/SysV 分类)互调。
-- `_Complex`/`__int128`/`_BitInt`:AST 层也没有。`_Complex` 可降为
-  `{real, imag}` 聚合,IR 表达力够;i128/`_BitInt` 需放开 `iN` 位宽限制。
+### 7. `_Complex`
 
-## Codegen 层的小问题(不算 IR 缺口)
+IR 侧 `{T,T}` 聚合已够用,缺的是前端与运算展开。
 
-- C99 `inline` 语义:`inline`(不带 extern)的函数不该 emit 外部定义,
-  目前 `codegen_module.cc` 对所有 IsDefined 函数照常发 external body。
-- `_Noreturn`:FunctionDecl 已记录标志,codegen 忽略;可在 call 后补
-  `unreachable` / 打 `noreturn` 属性,语义中性。
+- **clang**:实数×复数 → 两个 `fmul`(组件运算);复数×复数 →
+  `__muldc3`/`__mulsc3` 等 complex 库调用;类型打印 `double, double}` 结构
+- **bcc 实测**:lexer 有 `_Complex` token(`token_kind.hh:50`),
+  `parse_decl.cc:86` 仅作 lookahead 起点识别,无 AST 类型 →
+  `double _Complex` 报 "expected ';' at end of declaration"
+- 需要:AST ComplexType + Sema + codegen 组件运算展开与 libcalls;
+  合规捷径:`__STDC_NO_COMPLEX__=1`
+
+---
+
+## P2 — ABI / 精度 / 语义偏差(能编译,但与标准或外部产物有偏差)
+
+### 8. 函数与参数属性框架(原"codegen 小问题",实测后升级)
+
+bcc 的 IR 没有任何属性系统。实测 clang 24 对同一程序发出的属性:
+
+- `_Noreturn void die(void);` → `declare void @die() noreturn`
+  (bcc:`declare void @die()`,属性丢失;且 call 后无 `unreachable`)
+- C11 `inline`:bcc 对 inline 函数照常 emit 外部定义(语义违规:
+  仅 `inline` 不带 `extern/` static 的定义不应 emit;clang 实测:
+  `twice` 只出 `declare`,无定义)
+- 小整型参数 ABI:clang 发 `i8 noundef zeroext`;bcc 无 zeroext/signext
+- 聚合按值:见 §9
+
+需要:`AttributeList` 骨架(noreturn、nounwind、byval/sret、noalias/restrict、
+align、noundef、zeroext/signext),设计见
+`docs/llvm_comparison/opt/infra/ir-extensions-roadmap.md` §3.3/§4.4。
+
+### 9. struct 按值传参/返回(SysV ABI 分类)
+
+bcc 直接传/返回聚合 IR 值,IR 合法但不能和外部按值聚合 ABI 互调
+(`ir.md` §1.4 声明的偏差)。
+
+- **clang**:`define void @mk(ptr sret(%struct.Big) align 8 %0, ...)` /
+  `take(ptr byval(%struct.Big) align 8 %0)` —— SysV INTEGER/SSE 分类
+- **bcc 实测**:`define %struct.Big @mk(i64 %v)` 直接返回聚合
+- 修法依赖 §8 属性框架(`sret`/`byval`)+ codegen ABI 分类
+  (参考 Clang `CGCall.cpp`/`ABIInfo`);标量部分本就匹配 C ABI
+
+### 10. `long double` → `double`
+
+丢 x87 80-bit;IR 只有 float/double 两种 FP(`type.hh` TypeKind)。
+
+- **clang**:`x86_fp80`(align 16)
+- **bcc 实测**:`@pi = internal global double 0x400921FB54442D18, align 16`
+  (align 保留了 16 的痕迹,类型已是 double;`printf("%Lf")` 互操作错位)
+- 完整支持需扩展 FP TypeKind(x86_fp80;如需 fp128 同理)
+
+---
+
+## P3 — C23 前瞻(超出当前 C17/GNU17 方言)
+
+### 11. 整数宽度放开
+
+`__int128` 需 i128;C23 `_BitInt(N)` 需任意位宽。现锁死
+{1,8,16,32,64}(`type.hh:14`、`ir_context.hh:32-40`)。
+LLVM:`i128`、`i33` 等原生支持。AST 层同样没有。
+
+### 12. `_Float16` / `__bf16` / `_Float32/64/128`(TS 18661-3,入 C23)
+
+LLVM:`half`/`bfloat`/`ppc_fp128` 等 FP 类型 + 相应算术。依赖 §10 的
+FP TypeKind 扩展框架。
+
+---
+
+## 其他 IR 机制缺口(支撑上面多项的公共设施)
+
+### 8.1 intrinsics 机制
+
+无 `llvm.*` 内建函数声明体系。C11 合规直接需要:`llvm.va_start/va_arg/
+va_end`(§4)、`llvm.stacksave/stackrestore`(§5)。clang 还用
+`llvm.memcpy/memmove/memset`(大聚合拷贝;bcc 目前用聚合 load/store 顶替,
+IR 合法但与 clang 输出形态不同)、`llvm.lifetime.*(仅为优化器提示)。
+设计见 `docs/llvm_comparison/opt/infra/ir-extensions-roadmap.md` §3.6。
+
+### 8.2 linkage 扩展(可选)
+
+现 3 种(external/internal/private,`value.hh:235-239`)。缺 `weak`/
+`extern_weak`/`common`/visibility。C17 本身不要求 weak;tentative
+definition 已由两遍 emit 解决,`common` 非必需 → 低优先级。
+
+### 8.3 fcmp 谓词集合(低优先级,优化器拉动)
+
+现 6+1 谓词(`instruction.hh` kOEQ/kUNE/kOLT/kOLE/kOGT/kOGE)覆盖 C 源码
+全部比较;LLVM 的 16 谓词全集(ueq/ord/uno/…)只在 FP 化简时需要,
+见 roadmap §3.8。
+
+---
 
 ## 建议实施顺序
 
-1. `ConstantExpr`(修掉唯一能 parse 但降不下来的硬报错)
-2. `va_arg`(变参函数定义)
-3. `volatile` 标志
-4. `_Thread_local`(parser + IR 两头补)
-5. atomic 指令族,或声明 `__STDC_NO_ATOMICS__`
-6. VLA,或声明 `__STDC_NO_VLA__`
+1. **P0**:`volatile` 标志(改动最小、消除静默错误)
+2. **P0**:atomic(load/store 标志 + atomicrmw/cmpxchg/fence + stdatomic.h)
+3. **P1**:`ConstantExpr`(修掉唯一"能 parse 但降不下来"的初始化器硬报错)
+4. **P1**:`va_arg`(intrinsics 机制 + kVAArg 指令,变参函数定义)
+5. **P1**:`_Thread_local`(parser + IR 两头补)
+6. **P1**:VLA(动态 alloca + stacksave/restore;或先声明 `__STDC_NO_VLA__`)
+7. **P2**:函数/参数属性框架(noreturn/noundef/zeroext;顺带修 C11 inline
+   语义),然后 sret/byval 聚合 ABI
+8. **P2**:x86_fp80(同框架下顺带 _FloatN 为 C23 做准备)
+9. **P1**:`_Complex`(前端工作量大,可最后;或先 `__STDC_NO_COMPLEX__`)
+
+## 标准合规捷径(C11 允许的"诚实拒绝")
+
+在修完前可预定义:`__STDC_NO_ATOMICS__=1`、`__STDC_NO_VLA__=1`、
+`__STDC_NO_COMPLEX__=1`(以及 C23 的 `__STDC_NO_VLA__` 语义同)。
+当前内置头(`lib/Headers/`)已覆盖全部 9 个 C11 freestanding 头,
+缺 hosted 的 `stdatomic.h`。
+
+## 测试环境备忘(2026-12-19)
+
+- clang 24 本地构建:`/home/gc/llvm-project/build/bin/clang`
+  (源码 `/home/gc/llvm-project`,llvmorg-24-init;构建用独立 CMake 3.31
+  `~/opt/cmake-3.31.6-linux-x86_64/`;32 核机器 `-j16` 防 OOM)
+- 重跑 clang 对照回归测试:
+  `cd build/tests && PATH=/home/gc/llvm-project/build/bin:$PATH ctest`
+  (跑前先 `cmake --build build`)。lexer 差异可加 `BCC_LEX_DIFF=1` 看详情
+- 现状:993 项中 25 失败(97% pass);失败全部在 lexer/pp 层
+  (digraph、raw-string、utf-16 等),**与 IR 无关**,多为 bcc 前端真实
+  差异或 23.1.8→24 版本偏差,另行跟踪
+- 单测基线:bcc_basic 19 + lex 89 + pp 358 + as 17 + frontend 153 +
+  ir 7(use-list,Step 0.1 新增)= 643 全绿
