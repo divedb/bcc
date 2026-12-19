@@ -13,7 +13,8 @@ namespace {
 /// transitions, use-list iteration, RAUW on instructions/constants/blocks,
 /// DropAllReferences, and operand-vector growth (relinking around
 /// relocation). Destruction discipline is exercised by the fixture's
-/// Module teardown (debug asserts active in RelWithDebInfo builds).
+/// Module teardown (debug asserts fire in Debug builds; RelWithDebInfo
+/// defines NDEBUG).
 class UseListTest : public ::testing::Test {
  protected:
   Module module_;

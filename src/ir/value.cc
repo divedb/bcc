@@ -65,4 +65,28 @@ void Use::Detach() {
   linked_ = false;
 }
 
+Use& Use::operator=(Use&& o) noexcept {
+  if (this == &o) return *this;
+  // Unlink this slot's current node before overwriting it (vector::erase
+  // move-assigns tail slots down over erased positions).
+  Detach();
+  val_ = o.val_;
+  user_ = o.user_;
+  idx_ = o.idx_;
+  linked_ = o.linked_;
+  prev_ = o.prev_;
+  next_ = o.next_;
+  if (linked_) {
+    // Take over o's position in its value's list: neighbors point here.
+    if (prev_) prev_->next_ = this;
+    else if (val_) val_->use_list_ = this;
+    if (next_) next_->prev_ = this;
+  }
+  // Leave o unlinked and unreadable; its destruction is then inert.
+  o.val_ = nullptr;
+  o.prev_ = o.next_ = nullptr;
+  o.linked_ = false;
+  return *this;
+}
+
 }  // namespace bcc::ir

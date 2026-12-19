@@ -95,6 +95,16 @@ class Instruction : public Value {
   /// User::dropAllReferences). Idempotent; operands stay readable.
   void DropAllReferences();
 
+  /// Retarget operand \p i; maintains both use lists. The general write
+  /// path for passes (alongside ReplaceAllUsesWith).
+  void SetOperand(unsigned i, const Value* v) { uses_[i].Set(v); }
+
+  /// Remove from the parent block and destroy (LLVM
+  /// Instruction::eraseFromParent). Asserts nobody uses this instruction
+  /// anymore and that it is not a terminator — erase a terminator with
+  /// ReplaceInstruction, or the whole block with Function::EraseBlock.
+  void EraseFromParent();
+
   bool IsTerminator() const noexcept {
     return opcode_ == Opcode::kBr || opcode_ == Opcode::kCondBr ||
            opcode_ == Opcode::kSwitch || opcode_ == Opcode::kRet ||
@@ -116,8 +126,13 @@ class Instruction : public Value {
   /// vector relocation (O(n); only phi AddIncoming, switch AddCase and
   /// GEP/call construction grow operands after the constructor).
   void AddOperand(const Value* v);
-  /// Retarget operand \p i; maintains both use lists.
-  void SetOperand(unsigned i, const Value* v) { uses_[i].Set(v); }
+
+  /// Erases \p count operand slots starting at \p start (phi incoming
+  /// pairs, switch case pairs). std::vector::erase move-assigns the tail
+  /// down; Use's move assignment unlinks each overwritten slot first and
+  /// re-links the moved nodes at their new addresses. Re-indexes the
+  /// shifted slots.
+  void EraseOperands(unsigned start, unsigned count);
 
  private:
   Opcode opcode_;
@@ -300,7 +315,7 @@ class BranchInst final : public Instruction {
   }
 };
 
-/// \brief `switch iN %v, label %default [ iN k, label %bb ... ]`.
+  /// \brief `switch iN %v, label %default [ iN k, label %bb ... ]`.
 class SwitchInst final : public Instruction {
  public:
   SwitchInst(const Type* void_type, const Value* cond, BasicBlock* dflt);
@@ -312,9 +327,19 @@ class SwitchInst final : public Instruction {
 
   const Value* GetCondition() const noexcept { return GetOperand(0); }
   const BasicBlock* GetDefaultDest() const noexcept;
+  BasicBlock* GetDefaultDest() noexcept;
   unsigned GetNumCases() const noexcept { return GetNumOperands() / 2 - 1; }
   const ConstantInt* GetCaseValue(unsigned i) const noexcept;
   const BasicBlock* GetCaseDest(unsigned i) const noexcept;
+  BasicBlock* GetCaseDest(unsigned i) noexcept;
+
+  /// Index of the case whose value is \p v (constants are uniqued per
+  /// IRContext, so pointer equality decides), or kNotFound.
+  static constexpr unsigned kNotFound = static_cast<unsigned>(-1);
+  unsigned FindCaseValue(const ConstantInt* v) const noexcept;
+  /// Removes case \p i (LLVM SwitchInst::removeCase); later cases shift
+  /// down. Asserts the index is in range.
+  void RemoveCase(unsigned i);
 };
 
 /// \brief `ret void` or `ret T %v`.
@@ -359,6 +384,22 @@ class PhiNode final : public Instruction {
     return GetOperand(i * 2);
   }
   const BasicBlock* GetIncomingBlock(unsigned i) const noexcept;
+  BasicBlock* GetIncomingBlock(unsigned i) noexcept;
+
+  /// Index of the incoming whose block is \p bb, or kNotFound.
+  static constexpr unsigned kNotFound = static_cast<unsigned>(-1);
+  unsigned GetIncomingIndexForBlock(const BasicBlock* bb) const noexcept;
+
+  void SetIncomingValue(unsigned i, const Value* v);
+  void SetIncomingBlock(unsigned i, BasicBlock* bb);
+
+  /// Removes incoming \p i (its value and block lose one use); later
+  /// incomings shift down (LLVM PHINode::removeIncomingValue). Returns
+  /// the removed value.
+  const Value* RemoveIncomingValue(unsigned i);
+  /// Removes the incoming whose block is \p bb (asserts it exists);
+  /// returns the new incoming count.
+  unsigned RemoveIncomingValue(const BasicBlock* bb);
 
   static bool ClassOf(const Value* v) noexcept {
     const auto* i = v->As<Instruction>();

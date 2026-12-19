@@ -37,6 +37,22 @@ void Instruction::AddOperand(const Value* v) {
   for (Use& u : uses_) u.Attach();
 }
 
+void Instruction::EraseOperands(unsigned start, unsigned count) {
+  assert(start + count <= uses_.size() && "operand range out of bounds");
+  // vector::erase move-assigns the tail down; Use's move assignment unlinks
+  // each overwritten slot's node before taking over the moved node's list
+  // position, so no explicit detach is needed here.
+  uses_.erase(uses_.begin() + static_cast<ptrdiff_t>(start),
+              uses_.begin() + static_cast<ptrdiff_t>(start + count));
+  // The moved-down slots copied their old operand indices.
+  for (unsigned j = start; j < uses_.size(); ++j) uses_[j].idx_ = j;
+}
+
+void Instruction::EraseFromParent() {
+  assert(parent_ != nullptr && "instruction not in a block");
+  parent_->EraseInstruction(this);
+}
+
 std::string_view GetOpcodeName(Opcode op) noexcept {
   switch (op) {
     case Opcode::kAlloca: return "alloca";
@@ -140,6 +156,11 @@ const BasicBlock* SwitchInst::GetDefaultDest() const noexcept {
   return GetOperand(1)->As<BasicBlock>();
 }
 
+BasicBlock* SwitchInst::GetDefaultDest() noexcept {
+  return const_cast<BasicBlock*>(
+      static_cast<const SwitchInst*>(this)->GetDefaultDest());
+}
+
 const ConstantInt* SwitchInst::GetCaseValue(unsigned i) const noexcept {
   return GetOperand(2 + i * 2)->As<ConstantInt>();
 }
@@ -148,13 +169,65 @@ const BasicBlock* SwitchInst::GetCaseDest(unsigned i) const noexcept {
   return GetOperand(3 + i * 2)->As<BasicBlock>();
 }
 
+BasicBlock* SwitchInst::GetCaseDest(unsigned i) noexcept {
+  return const_cast<BasicBlock*>(
+      static_cast<const SwitchInst*>(this)->GetCaseDest(i));
+}
+
+unsigned SwitchInst::FindCaseValue(const ConstantInt* v) const noexcept {
+  const unsigned n = GetNumCases();
+  // Constants are uniqued per IRContext: pointer equality decides.
+  for (unsigned i = 0; i < n; ++i)
+    if (GetCaseValue(i) == v) return i;
+  return kNotFound;
+}
+
+void SwitchInst::RemoveCase(unsigned i) {
+  assert(i < GetNumCases() && "case index out of range");
+  EraseOperands(2 + i * 2, 2);
+}
+
 void PhiNode::AddIncoming(const Value* value, BasicBlock* block) {
   AddOperand(value);
   AddOperand(block);
 }
 
 const BasicBlock* PhiNode::GetIncomingBlock(unsigned i) const noexcept {
-  return GetOperand(i * 2 + 1)->As<BasicBlock>();
+  return GetOperand(2 * i + 1)->As<BasicBlock>();
+}
+
+BasicBlock* PhiNode::GetIncomingBlock(unsigned i) noexcept {
+  return const_cast<BasicBlock*>(
+      static_cast<const PhiNode*>(this)->GetIncomingBlock(i));
+}
+
+unsigned PhiNode::GetIncomingIndexForBlock(const BasicBlock* bb) const noexcept {
+  const unsigned n = GetNumIncoming();
+  for (unsigned i = 0; i < n; ++i)
+    if (GetIncomingBlock(i) == bb) return i;
+  return kNotFound;
+}
+
+void PhiNode::SetIncomingValue(unsigned i, const Value* v) {
+  SetOperand(2 * i, v);
+}
+
+void PhiNode::SetIncomingBlock(unsigned i, BasicBlock* bb) {
+  SetOperand(2 * i + 1, bb);
+}
+
+const Value* PhiNode::RemoveIncomingValue(unsigned i) {
+  assert(i < GetNumIncoming() && "incoming index out of range");
+  const Value* removed = GetIncomingValue(i);
+  EraseOperands(2 * i, 2);
+  return removed;
+}
+
+unsigned PhiNode::RemoveIncomingValue(const BasicBlock* bb) {
+  const unsigned i = GetIncomingIndexForBlock(bb);
+  assert(i != kNotFound && "no incoming from this block");
+  RemoveIncomingValue(i);
+  return GetNumIncoming();
 }
 
 }  // namespace bcc::ir

@@ -30,7 +30,12 @@ class Use {
   Use(const Use&) = delete;
   Use& operator=(const Use&) = delete;
   Use(Use&&) = default;
-  Use& operator=(Use&&) = delete;
+  /// Takes over \p o 's position in the use list (neighbors re-point to
+  /// this) after unlinking this slot's current node — the shape
+  /// std::vector::erase needs to shift operand slots down (phi incoming /
+  /// switch case removal). \p o is left unlinked and unreadable.
+  Use& operator=(Use&&) noexcept;
+  ~Use() = default;
 
   /// The used value.
   const Value* Get() const noexcept { return val_; }

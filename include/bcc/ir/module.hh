@@ -1,8 +1,11 @@
 #pragma once
 
+#include <algorithm>
+#include <cassert>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "bcc/ir/function.hh"
@@ -121,6 +124,37 @@ class Module {
   /// \brief All functions in creation order (the printer's emission order).
   const std::vector<std::unique_ptr<Function>>& GetFunctions() const noexcept {
     return functions_;
+  }
+
+  //===--------------------------------------------------------------------===//
+  // Entity removal (Step 0.2). Deleting a still-referenced symbol is a
+  // programming error, so these assert on the use list.
+  //===--------------------------------------------------------------------===//
+
+  /// Removes and destroys \p f. Asserts nothing references it (no calls,
+  /// no initializer mentions): RAUW or erase the referencing instructions
+  /// first.
+  void EraseFunction(Function* f) {
+    assert(f != nullptr && f->UseEmpty() &&
+           "erasing a function that is still called");
+    auto it = std::find_if(functions_.begin(), functions_.end(),
+                           [&](const std::unique_ptr<Function>& p) {
+                             return p.get() == f;
+                           });
+    assert(it != functions_.end() && "function not in this module");
+    functions_.erase(it);
+  }
+
+  /// Removes and destroys \p g. Asserts nothing references its address.
+  void EraseGlobal(GlobalVariable* g) {
+    assert(g != nullptr && g->UseEmpty() &&
+           "erasing a global that is still referenced");
+    auto it = std::find_if(globals_.begin(), globals_.end(),
+                           [&](const std::unique_ptr<GlobalVariable>& p) {
+                             return p.get() == g;
+                           });
+    assert(it != globals_.end() && "global not in this module");
+    globals_.erase(it);
   }
 
  private:

@@ -76,6 +76,16 @@ class Value {
   /// applies to constants (uniqued, immortal) as well.
   void ReplaceAllUsesWith(const Value* to) const;
 
+  /// Number of uses; O(n) on the use list.
+  unsigned GetNumUses() const noexcept {
+    unsigned n = 0;
+    for (const Use* u = use_list_; u != nullptr; u = u->GetNext()) ++n;
+    return n;
+  }
+  bool HasOneUse() const noexcept {
+    return use_list_ != nullptr && use_list_->GetNext() == nullptr;
+  }
+
  protected:
   Value(ValueKind kind, const Type* type) : value_kind_(kind), type_(type) {}
 
