@@ -58,6 +58,14 @@ class Function final : public GlobalValue {
   ///        parameter types, variadic flag).
   const FunctionType* GetFunctionType() const noexcept { return fn_type_; }
 
+  /// \brief The `noreturn` function attribute (LangRef: "this function
+  ///        never returns normally"). Set from the FunctionDecl's
+  ///        _Noreturn specifier or `__attribute__((noreturn))`; the
+  ///        printer emits it on define/declare lines, and call sites to
+  ///        noreturn functions are followed by `unreachable`.
+  bool IsNoreturn() const noexcept { return noreturn_; }
+  void SetNoReturn(bool n = true) noexcept { noreturn_ = n; }
+
   /// \brief The return type from the signature.
   const Type* GetReturnType() const noexcept {
     return fn_type_->GetReturnType();
@@ -179,6 +187,7 @@ class Function final : public GlobalValue {
   const FunctionType* fn_type_;
   std::vector<std::unique_ptr<Argument>> args_;
   std::vector<std::unique_ptr<BasicBlock>> blocks_;
+  bool noreturn_ = false;
   bool is_used_ = false;
 };
 

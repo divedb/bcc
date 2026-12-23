@@ -53,6 +53,12 @@ std::string RetAttrStr(ParamAttr attrs) {
   return "";
 }
 
+/// Function-attribute text, printed after the signature's closing ')' —
+/// e.g. `declare void @f() noreturn` / `define ... noreturn {`.
+std::string FnAttrStr(const Function& f) {
+  return f.IsNoreturn() ? " noreturn" : "";
+}
+
 /// Parameter-attribute text, printed after the parameter type and before
 /// the value/name, e.g. ` byval(%struct.S) align 8` or ` signext`.
 /// \p pointee_str is the pointee type rendered by the caller (TypeStr is a
@@ -169,7 +175,7 @@ void IRPrinter::PrintFunctionDefinition(const Function& f) {
     if (f.GetNumArgs()) os_ << ", ";
     os_ << "...";
   }
-  os_ << ") {\n";
+  os_ << ")" << FnAttrStr(f) << " {\n";
 
   bool first = true;
   for (const auto& bb : f.GetBlocks()) {
@@ -195,7 +201,7 @@ void IRPrinter::PrintFunctionDeclaration(const Function& f) {
     if (ft->GetNumParams()) os_ << ", ";
     os_ << "...";
   }
-  os_ << ")\n";
+  os_ << ")" << FnAttrStr(f) << "\n";
 }
 
 void IRPrinter::PrintBlockBody(const BasicBlock& bb) {

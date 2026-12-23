@@ -168,6 +168,16 @@ class VarDecl : public ValueDecl {
   void SetInit(const Expr* init) noexcept { init_ = init; }
   bool HasInit() const noexcept { return init_ != nullptr; }
 
+  /// \brief GNU `__attribute__((used))` on a variable: keep the symbol
+  ///        even if unreferenced (carried for future dead-code passes;
+  ///        bcc currently emits all globals).
+  bool IsUsed() const noexcept { return used_; }
+  void SetUsed() noexcept { used_ = true; }
+  /// \brief GNU `__attribute__((unused))`: suppress unused-variable
+  ///        warnings for this object.
+  bool IsUnused() const noexcept { return unused_; }
+  void SetUnused() noexcept { unused_ = true; }
+
   static bool ClassOf(const Decl* d) noexcept {
     return d->GetKind() == DeclKind::kVar ||
            d->GetKind() == DeclKind::kParmVar;
@@ -182,6 +192,8 @@ class VarDecl : public ValueDecl {
   const Expr* init_ = nullptr;
   StorageClass sc_;
   bool is_file_scope_;
+  bool used_ = false;
+  bool unused_ = false;
 };
 
 /// \brief A function parameter. Its type is the *adjusted* type (arrays and
@@ -208,6 +220,22 @@ class FunctionDecl final : public ValueDecl {
   StorageClass GetStorageClass() const noexcept { return sc_; }
   bool IsInline() const noexcept { return is_inline_; }
   bool IsNoreturn() const noexcept { return is_noreturn_; }
+  /// \brief GNU `__attribute__((noreturn))` — joins the C11 `_Noreturn`
+  ///        specifier on the same flag (TODO.md §8; phase 2 wires both
+  ///        into the IR function attribute).
+  void SetNoreturn() noexcept { is_noreturn_ = true; }
+
+  /// \brief GNU `__attribute__((used))`: the symbol must be emitted even
+  ///        if unreferenced. bcc currently emits everything it sees (no
+  ///        pruning), so the flag is carried for future passes — but
+  ///        registering it stops the honest "attribute ignored" warning.
+  bool IsUsed() const noexcept { return used_; }
+  void SetUsed() noexcept { used_ = true; }
+  /// \brief GNU `__attribute__((unused))`: suppress unused-warnings for
+  ///        this function (consumer: the future -Wunused-function; bcc
+  ///        currently emits no such warning).
+  bool IsUnused() const noexcept { return unused_; }
+  void SetUnused() noexcept { unused_ = true; }
 
   const std::vector<ParmVarDecl*>& GetParams() const noexcept {
     return params_;
@@ -234,6 +262,8 @@ class FunctionDecl final : public ValueDecl {
   StorageClass sc_;
   bool is_inline_;
   bool is_noreturn_;
+  bool used_ = false;
+  bool unused_ = false;
 };
 
 /// \brief A struct/union member. An unnamed field whose type is an anonymous

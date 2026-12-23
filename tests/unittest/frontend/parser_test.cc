@@ -267,17 +267,18 @@ TEST_F(ParserTest, ExcessInitializerWarning) {
 // GNU __attribute__ (phase 0: parse-and-ignore; docs/design/attribute.md)
 //===----------------------------------------------------------------------===//
 TEST_F(ParserTest, GnuAttributePostfixOnFunctionDecl) {
+  // Phase 2: noreturn is consumed at declaration positions — attached to
+  // the FunctionDecl (flows into the IR function attribute).
   Parse("int f(void) __attribute__((noreturn));");
   EXPECT_EQ(NumErrors(), 0u);
-  EXPECT_EQ(NumWarnings(), 1u);  // noreturn: known, semantics pending
-  EXPECT_TRUE(HasDiag(diag::warn_attribute_ignored));
+  EXPECT_EQ(NumWarnings(), 0u);
   EXPECT_EQ(TypeOf("f"), "int (void)");
 }
 
 TEST_F(ParserTest, GnuAttributeDunderSpelling) {
   Parse("int f(void) __attribute__((__noreturn__));");
   EXPECT_EQ(NumErrors(), 0u);
-  EXPECT_TRUE(HasDiag(diag::warn_attribute_ignored));
+  EXPECT_EQ(NumWarnings(), 0u);  // consumed (phase 2)
 }
 
 TEST_F(ParserTest, GnuAttributeShortKeywordSpelling) {
@@ -298,13 +299,14 @@ TEST_F(ParserTest, GnuAttributeEmptyListAndLeadingCommas) {
   Parse("int f(void) __attribute(());"
         "int g(void) __attribute((,,,unused));");
   EXPECT_EQ(NumErrors(), 0u);
-  EXPECT_EQ(NumWarnings(), 1u);
+  EXPECT_EQ(NumWarnings(), 0u);  // unused: consumed (phase 2)
 }
 
 TEST_F(ParserTest, GnuAttributeMultipleAndChained) {
+  // Phase 2: used/unused are consumed on the declared variable.
   Parse("__attribute__((unused)) __attribute__((used)) int x;");
   EXPECT_EQ(NumErrors(), 0u);
-  EXPECT_EQ(NumWarnings(), 2u);
+  EXPECT_EQ(NumWarnings(), 0u);
   EXPECT_EQ(TypeOf("x"), "int");
 }
 
@@ -318,7 +320,9 @@ TEST_F(ParserTest, GnuAttributeAllGrammarPositions) {
         "void f(void) { __attribute__((fallthrough)); }"  // statement
         );
   EXPECT_EQ(NumErrors(), 0u);
-  EXPECT_EQ(NumWarnings(), 2u);  // unused (mid) + unused (field)
+  // Only the field-position `unused` warns (not a declaration position);
+  // the mid-position one is consumed by phase 2.
+  EXPECT_EQ(NumWarnings(), 1u);
   EXPECT_EQ(TypeOf("g"), "int");
   EXPECT_EQ(TypeOf("k"), "int (int)");
 }
@@ -460,6 +464,40 @@ TEST_F(ParserTest, GnuPackedOnVariablesStillWarns) {
   // Not a layout position: packed on a declaration is not implemented.
   Parse("__attribute__((packed)) int x;");
   EXPECT_EQ(NumErrors(), 0u);
+  EXPECT_TRUE(HasDiag(diag::warn_attribute_ignored));
+}
+
+//===----------------------------------------------------------------------===//
+// GNU __attribute__ phase 2: noreturn / used / unused declaration
+// semantics (docs/design/attribute.md).
+//===----------------------------------------------------------------------===//
+
+TEST_F(ParserTest, GnuNoReturnOnVariableWarns) {
+  // noreturn does not apply to variables (clang warns too).
+  Parse("int x __attribute__((noreturn));");
+  EXPECT_EQ(NumErrors(), 0u);
+  EXPECT_EQ(NumWarnings(), 1u);
+  EXPECT_TRUE(HasDiag(diag::warn_attribute_ignored));
+}
+
+TEST_F(ParserTest, GnuUsedUnusedOnVariablesConsumed) {
+  Parse("int a __attribute__((used));"
+        "int b __attribute__((unused));"
+        "__attribute__((used)) int c;");
+  EXPECT_EQ(NumErrors(), 0u);
+  EXPECT_EQ(NumWarnings(), 0u);
+}
+
+TEST_F(ParserTest, GnuDeclAttrsOnAttributeOnlyDeclarationWarn) {
+  Parse("__attribute__((noreturn));");
+  EXPECT_EQ(NumErrors(), 0u);
+  EXPECT_TRUE(HasDiag(diag::warn_attribute_ignored));
+}
+
+TEST_F(ParserTest, GnuNoReturnInStatementPositionStillWarns) {
+  // Statement position is not a declaration position: noreturn there has
+  // no declared entity to attach to.
+  Parse("void f(void) { __attribute__((noreturn)); }");
   EXPECT_TRUE(HasDiag(diag::warn_attribute_ignored));
 }
 

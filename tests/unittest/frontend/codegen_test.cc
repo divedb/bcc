@@ -323,5 +323,58 @@ TEST_F(CodeGenTest, VLADiagnosed) {
   EXPECT_TRUE(HasDiag(diag::err_codegen_cannot_compile));
 }
 
+//===----------------------------------------------------------------------===//
+// GNU __attribute__ phase 2: noreturn in the IR
+// (TODO.md §8 first bullet: _Noreturn / __attribute__((noreturn)) →
+// `noreturn` function attribute + unreachable after calls).
+//===----------------------------------------------------------------------===//
+
+TEST_F(CodeGenTest, NoReturnAttributeOnDeclaration) {
+  std::string ir = EmitIR(
+      "__attribute__((noreturn)) void die(void);\n"
+      "int main(void) { die(); }\n");
+  EXPECT_NE(ir.find("declare void @die() noreturn"), std::string::npos)
+      << ir;
+}
+
+TEST_F(CodeGenTest, C11NoreturnSpecifierSamePath) {
+  // The C11 _Noreturn specifier joins the GNU attribute on the same
+  // FunctionDecl flag — previously dropped before codegen (TODO.md §8).
+  std::string ir = EmitIR(
+      "_Noreturn void die(void);\n"
+      "int main(void) { die(); }\n");
+  EXPECT_NE(ir.find("declare void @die() noreturn"), std::string::npos)
+      << ir;
+}
+
+TEST_F(CodeGenTest, NoReturnAttributeOnDefinition) {
+  std::string ir = EmitIR(
+      "__attribute__((noreturn)) void die(void) { for (;;) {} }\n");
+  EXPECT_NE(ir.find("define void @die() noreturn {"), std::string::npos)
+      << ir;
+}
+
+TEST_F(CodeGenTest, CallToNoReturnFunctionEndsWithUnreachable) {
+  std::string ir = EmitIR(
+      "__attribute__((noreturn)) void die(void);\n"
+      "int main(void) { die(); return 0; }\n");
+  EXPECT_NE(ir.find("call void @die()\n"
+                    "  unreachable"),
+            std::string::npos)
+      << ir;
+  // The code after the noreturn call flows into a fresh dead block (the
+  // builder splits blocks after terminators, same as the return path).
+  EXPECT_EQ(ir.find("unreachable\n  unreachable"), std::string::npos)
+      << ir;
+}
+
+TEST_F(CodeGenTest, IndirectCallUnaffectedByNoReturn) {
+  // Calls through function pointers cannot be decided statically.
+  std::string ir = EmitIR(
+      "void die(void);\n"
+      "int main(void) { void (*p)(void) = die; p(); return 0; }\n");
+  EXPECT_EQ(ir.find("unreachable"), std::string::npos) << ir;
+}
+
 }  // namespace
 }  // namespace bcc

@@ -13,7 +13,16 @@
 > 访问 align 诚实化、packed×位域拒绝;验收:12 个布局单测(sizeof
 > 推断)+ 3 个 ABI 用例(含与 gcc 互操作的 packed 5 字节结构差分
 > ——栈传参/sret 返回均正确)、全部套件 699 绿、sqlite 411 错误与
-> 基线一致(无回退)。阶段 2(noreturn/used 语义)待实施。
+> 基线一致(无回退)。
+> **阶段 2 已实施(2026-12-23)**——noreturn/used/unused 声明语义:
+> 声明位置(前缀/中置/后置/逗号列表/函数定义)消费 `GnuDeclAttrs`
+> 并挂到 `FunctionDecl`/`VarDecl`;`noreturn` 与 C11 `_Noreturn`
+> 同源(sema 原有连线,codegen 补齐)→ `ir::Function` 标志 →
+> printer ` noreturn`(define/declare)+ 直接调用点后 `unreachable`
+> (builder 终结符后自动切块);`used`/`unused` 登记于声明标志位
+> (bcc 无裁剪/无 -Wunused 消费方,登记即完备,且不再误告警);
+> 验收:codegen_test 5 个 NoReturn* IR 用例 + parser 5 个语义用例,
+> 全部套件 709 绿,pp/lexer 回归与 sqlite(411)均无回退。
 > **依据**：clang 机制调研见
 > [`docs/frontend/clang-attribute-pipeline.md`](../frontend/clang-attribute-pipeline.md)
 > （本文所有"clang 如何做"的结论均有该文源码出处）；ABI 侧约束见

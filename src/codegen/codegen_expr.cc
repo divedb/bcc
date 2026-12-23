@@ -1020,8 +1020,19 @@ const ir::Value* CodeGenFunction::EmitCallCore(const CallExpr* e,
     }
   }
 
-  return builder_.CreateCall(ir_fn_t, callee, std::move(args),
-                             ir_fn_t->GetReturnType()->IsVoid() ? "" : "call");
+  const ir::Value* call =
+      builder_.CreateCall(ir_fn_t, callee, std::move(args),
+                          ir_fn_t->GetReturnType()->IsVoid() ? "" : "call");
+
+  // A call to a noreturn function never returns normally: terminate the
+  // block with `unreachable` (the builder starts a fresh, dead block for
+  // any subsequent code, exactly like the return path). Indirect calls
+  // through function pointers cannot be decided statically and are left
+  // alone.
+  if (const ir::Function* fn = callee->As<ir::Function>()) {
+    if (fn->IsNoreturn()) builder_.CreateUnreachable();
+  }
+  return call;
 }
 
 const ir::Value* CodeGenFunction::EmitCallRaw(const CallExpr* e) {

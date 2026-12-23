@@ -213,14 +213,23 @@ bcc 的 IR 属性系统**已落地第一层**(2026-12):`FunctionType` 携带
 测试 `tests/unittest/ir/abi_param_attr_test.cc`,规范出处
 `docs/abi/README.md`)。仍缺:
 
-- `_Noreturn void die(void);` → `declare void @die() noreturn`
-  (bcc:`declare void @die()`,属性丢失;且 call 后无 `unreachable`)
+- ~~`_Noreturn void die(void);` → `declare void @die() noreturn`~~
+  **已完成(2026-12-23,属性阶段 2)**:`ir::Function` 携带 noreturn 标志
+  (`GetOrCreateFunction` 从 `FunctionDecl::IsNoreturn()` 读取——
+  C11 `_Noreturn` 与 `__attribute__((noreturn))` 同一来源,sema_decl.cc
+  原本就有连线、codegen 此前丢弃),printer 在 define/declare 输出
+  ` noreturn`;直接调用点后补 `unreachable`(builder 终结符后自动切块,
+  死代码入新块);间接调用不判定。测试:
+  `codegen_test.cc` NoReturn* 5 例。GNU 属性侧的
+  used/unused 也已登记(`FunctionDecl`/`VarDecl` 标志位,无消费方时
+  不再误告警)——见 `docs/design/attribute.md` 阶段 2
 - C11 `inline`:bcc 对 inline 函数照常 emit 外部定义(语义违规:
   仅 `inline` 不带 `extern/` static 的定义不应 emit;clang 实测:
   `twice` 只出 `declare`,无定义)
-- 装饰/优化类属性:`noreturn、nounwind、noalias/restrict、align、
+- 装饰/优化类属性:`nounwind、noalias/restrict、align、
   noundef`(clang 发 `i8 noundef signext`;bcc 目前只发 `i8 signext`,
-  不影响正确性)——需要函数级/调用级属性槽位,设计见
+  不影响正确性)——需要函数级/调用级属性槽位(noreturn 已按单标志
+  落地 `ir::Function`,其余扩展同位),设计见
   `docs/llvm_comparison/opt/infra/ir-extensions-roadmap.md` §3.3/§4.4
 
 ### 9. struct 按值传参/返回(SysV ABI 分类)——已完成

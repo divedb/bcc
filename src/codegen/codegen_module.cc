@@ -31,13 +31,19 @@ void CodeGenModule::EmitTranslationUnit() {
 ir::Function* CodeGenModule::GetOrCreateFunction(const FunctionDecl* fd) {
   std::string name(fd->GetName());
   auto it = functions_.find(name);
-  if (it != functions_.end()) return it->second;
+  if (it != functions_.end()) {
+    // A later redeclaration may add noreturn (C11 _Noreturn or the GNU
+    // attribute); the flag is sticky once set.
+    if (fd->IsNoreturn()) it->second->SetNoReturn();
+    return it->second;
+  }
 
   const ir::FunctionType* fn_type = types_.ConvertFunctionType(fd->GetType());
   ir::Linkage linkage = fd->GetStorageClass() == StorageClass::kStatic
                             ? ir::Linkage::kInternal
                             : ir::Linkage::kExternal;
   ir::Function* fn = module_.CreateFunction(name, fn_type, linkage);
+  if (fd->IsNoreturn()) fn->SetNoReturn();
   functions_.emplace(std::move(name), fn);
   return fn;
 }

@@ -29,11 +29,15 @@ void Parser::ParseExternalDeclaration() {
   }
 
   // GNU attributes may prefix the declaration (`__attribute__((x)) int
-  // f(void);`); phase 0 parses and ignores them.
-  MaybeParseGNUAttributes();
+  // f(void);`) — collected here, attached to the declarator by
+  // ParseDeclGroup (which owns it).
+  prefix_attrs_ = MaybeParseDeclGNUAttributes();
   if (TokIs(TokenKind::kSemi)) {
-    // `__attribute__((x));` — an attribute-only declaration.
+    // `__attribute__((x));` — an attribute-only declaration: nothing to
+    // attach the attributes to.
     ConsumeToken();
+    ApplyGnuDeclAttrs(nullptr, prefix_attrs_);
+    prefix_attrs_ = {};
     return;
   }
 
@@ -166,7 +170,8 @@ void Parser::SkipGNUAttributeArgs() {
 }
 
 void Parser::ConsumeGnuAttrs(const std::vector<ParsedGnuAttr>& attrs,
-                             GnuLayoutAttrs* out) {
+                             GnuLayoutAttrs* layout, GnuDeclAttrs* decl) {
+  GnuDeclAttrs* out = decl;
   for (const ParsedGnuAttr& attr : attrs) {
     std::string_view name =
         attr.name != nullptr ? attr.name->GetName() : std::string_view{};
@@ -175,16 +180,16 @@ void Parser::ConsumeGnuAttrs(const std::vector<ParsedGnuAttr>& attrs,
         Diag(attr.loc, diag::warn_unknown_attribute_ignored) << name;
         break;
       case GnuAttrKind::kPacked:
-        if (out != nullptr) {
-          out->packed = true;  // consumed: layout semantics (phase 1)
+        if (layout != nullptr) {
+          layout->packed = true;  // consumed: layout semantics (phase 1)
         } else {
           Diag(attr.loc, diag::warn_attribute_ignored) << name;
         }
         break;
       case GnuAttrKind::kAligned:
-        if (out != nullptr) {
+        if (layout != nullptr) {
           if (std::optional<uint64_t> n = EvalGnuAlignArg(attr)) {
-            out->align = std::max(out->align, *n);
+            layout->align = std::max(layout->align, *n);
           }
         } else {
           Diag(attr.loc, diag::warn_attribute_ignored) << name;
@@ -193,8 +198,19 @@ void Parser::ConsumeGnuAttrs(const std::vector<ParsedGnuAttr>& attrs,
       case GnuAttrKind::kNoReturn:
       case GnuAttrKind::kUsed:
       case GnuAttrKind::kUnused:
-        // Known, semantics pending (phase 2): warn honestly, compile on.
-        Diag(attr.loc, diag::warn_attribute_ignored) << name;
+        // Declaration attributes (phase 2): consumed at declaration
+        // positions — attached to the Decl by ApplyGnuDeclAttrs — and
+        // warned about everywhere else (statement / layout positions).
+        if (out != nullptr) {
+          switch (LookupGnuAttr(name)) {
+            case GnuAttrKind::kNoReturn: out->noreturn = true; break;
+            case GnuAttrKind::kUsed:     out->used = true; break;
+            default:                     out->unused = true; break;
+          }
+          if (!out->loc.IsValid()) out->loc = attr.loc;
+        } else {
+          Diag(attr.loc, diag::warn_attribute_ignored) << name;
+        }
         break;
       case GnuAttrKind::kIgnored:
         break;  // parse-and-drop is complete for these
@@ -204,14 +220,52 @@ void Parser::ConsumeGnuAttrs(const std::vector<ParsedGnuAttr>& attrs,
 
 void Parser::MaybeParseGNUAttributes() {
   if (!IsGnuAttributeStart(tok_.GetKind())) return;
-  ConsumeGnuAttrs(ParseGNUAttributes(), nullptr);
+  ConsumeGnuAttrs(ParseGNUAttributes(), nullptr, nullptr);
 }
 
 Parser::GnuLayoutAttrs Parser::MaybeParseLayoutGNUAttributes() {
   GnuLayoutAttrs out;
   if (!IsGnuAttributeStart(tok_.GetKind())) return out;
-  ConsumeGnuAttrs(ParseGNUAttributes(), &out);
+  ConsumeGnuAttrs(ParseGNUAttributes(), &out, nullptr);
   return out;
+}
+
+Parser::GnuDeclAttrs Parser::MaybeParseDeclGNUAttributes() {
+  GnuDeclAttrs out;
+  if (!IsGnuAttributeStart(tok_.GetKind())) return out;
+  ConsumeGnuAttrs(ParseGNUAttributes(), nullptr, &out);
+  return out;
+}
+
+void Parser::ApplyGnuDeclAttrs(Decl* decl, const GnuDeclAttrs& attrs) {
+  if (!attrs.Any()) return;
+
+  auto warn_ignored = [&](std::string_view name) {
+    Diag(attrs.loc, diag::warn_attribute_ignored) << name;
+  };
+
+  if (decl == nullptr) {
+    // An attribute-only declaration: nothing to attach to.
+    if (attrs.noreturn) warn_ignored("noreturn");
+    if (attrs.used) warn_ignored("used");
+    if (attrs.unused) warn_ignored("unused");
+    return;
+  }
+
+  if (auto* fd = decl->As<FunctionDecl>()) {
+    if (attrs.noreturn) fd->SetNoreturn();
+    if (attrs.used) fd->SetUsed();
+    if (attrs.unused) fd->SetUnused();
+  } else if (auto* vd = decl->As<VarDecl>()) {
+    // `used`/`unused` apply to variables; `noreturn` does not.
+    if (attrs.noreturn) warn_ignored("noreturn");
+    if (attrs.used) vd->SetUsed();
+    if (attrs.unused) vd->SetUnused();
+  } else {
+    if (attrs.noreturn) warn_ignored("noreturn");
+    if (attrs.used) warn_ignored("used");
+    if (attrs.unused) warn_ignored("unused");
+  }
 }
 
 std::optional<uint64_t> Parser::EvalGnuAlignArg(const ParsedGnuAttr& attr) {
@@ -739,10 +793,17 @@ std::vector<Decl*> Parser::ParseDeclGroup(DeclSpec& ds,
                                           bool allow_function_def) {
   std::vector<Decl*> decls;
 
+  // Declaration attributes from every grammar position — prefix (before
+  // the specifiers, drained here), mid (between specifiers and
+  // declarator) and postfix (after the declarator) — attach to the first
+  // declarator's declaration.
+  GnuDeclAttrs dattrs = prefix_attrs_;
+  prefix_attrs_ = {};
+
   // GNU attributes between the specifiers and the declarator. GCC applies
   // attributes trailing a struct definition to the record
   // (`struct S { ... } __attribute__((packed));`); at other mid positions
-  // they attach to the declaration itself (not implemented → warn).
+  // they attach to the declaration.
   if (IsGnuAttributeStart(tok_.GetKind())) {
     TagDecl* tag = ds.GetTagDecl();
     if (RecordDecl* rd = tag ? tag->As<RecordDecl>() : nullptr) {
@@ -751,30 +812,34 @@ std::vector<Decl*> Parser::ParseDeclGroup(DeclSpec& ds,
       if (lattrs.align != 0) rd->SetAlignOverride(lattrs.align);
       CheckGnuPackedBitFields(rd, rd->GetLocation());
     } else {
-      MaybeParseGNUAttributes();
+      dattrs.Merge(MaybeParseDeclGNUAttributes());
     }
     if (TokIs(TokenKind::kSemi)) {
       // `struct S { ... } __attribute__((packed));` — a specifier-only
-      // declaration; the record consumed the attributes above.
+      // declaration; the record consumed the layout attributes above.
       SourceLocation semi_loc = ConsumeToken();
       if (decl_end) *decl_end = semi_loc;
       DeclResult r =
           sema_.ActOnEmptyDeclaration(sema_.GetCurScope(), ds, semi_loc);
       if (r.IsUsable()) decls.push_back(r.Get());
+      ApplyGnuDeclAttrs(nullptr, dattrs);
       return decls;
     }
   }
 
-  // GNU attributes after the declarator (`int f(void) __attribute__((x));`)
-  // attach to the declaration — parsed and ignored.
   Declarator d(ds, context);
   ParseDeclarator(d);
-  MaybeParseGNUAttributes();
+  // GNU attributes after the declarator (`int f(void)
+  // __attribute__((x));`) attach to the declaration.
+  dattrs.Merge(MaybeParseDeclGNUAttributes());
 
   // Function definition: a function declarator directly followed by '{'.
   if (allow_function_def && d.IsFunctionDeclarator() && !d.GetChunks().empty()) {
     if (TokIs(TokenKind::kLBrace)) {
-      if (Decl* fn = ParseFunctionDefinition(d)) decls.push_back(fn);
+      if (Decl* fn = ParseFunctionDefinition(d)) {
+        ApplyGnuDeclAttrs(fn, dattrs);
+        decls.push_back(fn);
+      }
       if (decl_end) *decl_end = tok_.GetLocation();
       return decls;
     }
@@ -790,8 +855,10 @@ std::vector<Decl*> Parser::ParseDeclGroup(DeclSpec& ds,
     }
   }
 
-  auto process_declarator = [&](Declarator& declarator) {
+  auto process_declarator = [&](Declarator& declarator,
+                                const GnuDeclAttrs& attrs) {
     DeclResult r = sema_.ActOnDeclarator(sema_.GetCurScope(), declarator);
+    if (r.IsUsable()) ApplyGnuDeclAttrs(r.Get(), attrs);
 
     if (TokIs(TokenKind::kEqual)) {
       ConsumeToken();
@@ -807,12 +874,11 @@ std::vector<Decl*> Parser::ParseDeclGroup(DeclSpec& ds,
     }
   };
 
-  process_declarator(d);
+  process_declarator(d, dattrs);
   while (TryConsumeToken(TokenKind::kComma)) {
     Declarator next(ds, context);
     ParseDeclarator(next);
-    MaybeParseGNUAttributes();
-    process_declarator(next);
+    process_declarator(next, MaybeParseDeclGNUAttributes());
   }
 
   if (decl_end) *decl_end = tok_.GetLocation();
@@ -838,8 +904,9 @@ std::vector<Decl*> Parser::ParseSimpleDeclaration(DeclaratorContext context,
     return decls;
   }
 
-  // GNU attributes may prefix the specifiers at block scope / for-inits.
-  MaybeParseGNUAttributes();
+  // GNU attributes may prefix the specifiers at block scope / for-inits
+  // — attached to the declarator below.
+  prefix_attrs_ = MaybeParseDeclGNUAttributes();
 
   DeclSpec ds;
   ParseDeclarationSpecifiers(ds);
@@ -851,6 +918,9 @@ std::vector<Decl*> Parser::ParseSimpleDeclaration(DeclaratorContext context,
         sema_.ActOnEmptyDeclaration(sema_.GetCurScope(), ds, semi_loc);
     std::vector<Decl*> decls;
     if (r.IsUsable()) decls.push_back(r.Get());
+    // No declarator to attach the prefix attributes to.
+    ApplyGnuDeclAttrs(nullptr, prefix_attrs_);
+    prefix_attrs_ = {};
     return decls;
   }
 

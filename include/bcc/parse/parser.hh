@@ -164,6 +164,25 @@ class Parser {
     }
   };
 
+  /// \brief Declaration-affecting GNU attributes collected at declaration
+  ///        grammar positions (phase 2: noreturn / used / unused).
+  struct GnuDeclAttrs {
+    bool noreturn = false;
+    bool used = false;
+    bool unused = false;
+    /// Location of the first contributing attribute (for diagnostics on
+    /// attributes that cannot apply to the declared entity).
+    SourceLocation loc;
+
+    bool Any() const noexcept { return noreturn || used || unused; }
+    void Merge(const GnuDeclAttrs& o) {
+      noreturn |= o.noreturn;
+      used |= o.used;
+      unused |= o.unused;
+      if (!loc.IsValid()) loc = o.loc;
+    }
+  };
+
   /// \brief Parses zero or more consecutive `__attribute__((...))`
   ///        specifiers. Grammar per GCC/Clang: double parens, comma-
   ///        separated attribute list, leading commas and empty lists
@@ -190,21 +209,39 @@ class Parser {
   ///        (ICE, power of two) and diagnosed on failure.
   GnuLayoutAttrs MaybeParseLayoutGNUAttributes();
 
+  /// \brief Declaration-position variant (prefix/mid/postfix around a
+  ///        declarator): noreturn / used / unused are consumed into the
+  ///        result (phase 2 semantics — applied to the declared entity
+  ///        via ApplyGnuDeclAttrs); packed / aligned warn (not
+  ///        meaningful there yet); everything else diagnosed as usual.
+  GnuDeclAttrs MaybeParseDeclGNUAttributes();
+
+  /// \brief Attaches declaration attributes to \p decl: noreturn →
+  ///        FunctionDecl (varies with C11 _Noreturn), used/unused →
+  ///        FunctionDecl/VarDecl. Warns when an attribute cannot apply
+  ///        (noreturn on a non-function, or nothing to attach to).
+  void ApplyGnuDeclAttrs(Decl* decl, const GnuDeclAttrs& attrs);
+
   /// \brief Evaluates an `aligned` attribute's argument: the parsed ICE,
   ///        or 16 (GCC's __BIGGEST_ALIGNMENT__ on x86-64) when there is
   ///        no argument. Diagnoses and returns nullopt on a bad argument.
   std::optional<uint64_t> EvalGnuAlignArg(const ParsedGnuAttr& attr);
 
-  /// \brief Diagnoses and drops a parsed attribute list. When \p out is
-  ///        non-null (layout position) packed/aligned are extracted into
-  ///        it instead of warned about.
+  /// \brief Diagnoses and drops a parsed attribute list. When \p layout
+  ///        (or \p decl) is non-null, the corresponding kinds are
+  ///        consumed into it instead of warned about.
   void ConsumeGnuAttrs(const std::vector<ParsedGnuAttr>& attrs,
-                       GnuLayoutAttrs* out);
+                       GnuLayoutAttrs* layout, GnuDeclAttrs* decl);
 
   /// \brief Rejects packed records containing bit-fields: GCC packs them
   ///        across allocation units, a layout rule bcc does not model —
   ///        err instead of silently mis-laying-out.
   void CheckGnuPackedBitFields(RecordDecl* record, SourceLocation loc);
+
+  /// Declaration attributes parsed at prefix positions (before the
+  /// declaration specifiers) — drained by ParseDeclGroup, which owns the
+  /// declarator they attach to.
+  GnuDeclAttrs prefix_attrs_;
 
   void ParseDeclarator(Declarator& d);
   void ParseDirectDeclarator(Declarator& d);
