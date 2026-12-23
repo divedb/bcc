@@ -12,8 +12,10 @@
 [../README.md](../README.md) §7 的裁决一致）。
 
 **基线声明**：LLVM 引用自 `/home/gc/llvm-project`（24.0.0git，本地构建
-`build/bin/clang-24`；引用逐条核实）。bcc 引用自 `main` 分支（commit `5962468`
-之后——**Phase 0 / Step 0.1 use 链表 + RAUW 已在该提交完成**，7 例测试全绿）。
+`build/bin/clang-24`；引用逐条核实）。bcc 引用自 `main` 分支——
+**Phase 0 / Step 0.1 use 链表 + RAUW 已完成（`5962468`，7 例测试全绿）；
+Step 0.2 容器手术 + CFG 工具已完成（`97b8e60`，19 例测试：cfg_test +
+ir_mutation_test）**。
 旧素材中的测试计数 636 已更新为当前基线 643。
 
 > | 项 | 内容 |
@@ -22,8 +24,8 @@
 > | LLVM 参照 | `llvm/include/llvm/IR/{Use.h,Value.h,User.h,PassManager.h,Analysis.h}`、`llvm/lib/IR/Verifier.cpp`、`llvm/lib/Analysis/ConstantFolding.cpp`、`llvm/lib/Transforms/Utils/{PromoteMemoryToRegister.cpp,Local.cpp,BasicBlockUtils.cpp}`、`llvm/lib/Transforms/Scalar/{DCE.cpp,SimplifyCFGPass.cpp,EarlyCSE.cpp,SCCP.cpp}`、`llvm/lib/Passes/{PassBuilder.cpp,StandardInstrumentations.cpp}` |
 > | 依赖 | [compiler-architecture.md](compiler-architecture.md)（分层前提）；`../opt/infra/ir-mutation-foundation.md`（Phase 0 细则） |
 > | 被依赖 | [implementation-roadmap.md](implementation-roadmap.md)（本文 = 其 M0–M1 的逐步展开）；`../opt/` 全部策略文档（本文只指路） |
-> | 优先级 | P0（Phase 0 已部分完成：Step 0.1 落地于 `5962468`） |
-> | 实现状态 | Step 0.1 **已完成**；其余（0.2–0.4、Phase 1–3）全部未实现（设计稿） |
+> | 优先级 | P0（Phase 0 已部分完成：Step 0.1 落地于 `5962468`、Step 0.2 落地于 `97b8e60`） |
+> | 实现状态 | Step 0.1 / 0.2 **已完成**；其余（0.3–0.4、Phase 1–3）未实现（设计稿） |
 
 ---
 
@@ -131,7 +133,16 @@ verifier、folder、builder 折叠。全程 643 个既有测试保持绿，`-O0`
 （设计、不变量清单与边界情形全文）；
 [compiler-architecture.md](compiler-architecture.md) §2.3（完成态快照）。
 
-### 1.2 Step 0.2 — 容器手术 + CFG 工具（Container surgery + CFG utilities）
+### 1.2 Step 0.2 — 容器手术 + CFG 工具（Container surgery + CFG utilities）【已完成】
+
+**完成态（commit `97b8e60`，已验收）**：`basic_block.hh` 增
+`EraseInstruction`/`ReplaceInstruction`/`InsertBefore`/`PrependPhi` 等
+（+109 行）；`instruction.hh` 增 `PhiNode::RemoveIncoming`/
+`GetIncomingIndexForBlock` 等（+47 行）；`function.hh` 增
+`EraseBlock`/`InsertBlockAfter`（+45 行）；`module.hh` 名字表
+（+34 行）；`cfg.hh`（新，148 行）：Successors/Predecessors/
+ReversePostorder/IsReachable。测试 `cfg_test.cc`（304 行）+
+`ir_mutation_test.cc`（438 行）= 19 例，`bcc_ir_test` 26 例全绿。
 
 **优化目标**：pass 需要的变更 API：擦除/替换指令、块顶插 phi、擦除/重排块、重定向
 边、查询 CFG（后继/前驱）。LLVM 对应物：`BasicBlock` 的 `getInstList()` 变更、
@@ -212,6 +223,8 @@ IR 代码尺寸略降；后续 pass 免费拿到常量。无语义变化——�
 
 - [x] use 链表：`bcc_ir_test` 7 例绿；全部既有套件绿（现基线 643）；
       `-O0` 输出字节不变——**已随 commit `5962468` 验收**。
+- [x] 容器手术 + CFG 工具：`bcc_ir_test` 26 例绿（use 7 + cfg/mutation 19）；
+      既有套件绿——**已随 commit `97b8e60` 验收**。
 - [ ] `-O0` IR 除常量折叠外一致；每个 diff 都有解释。
 - [ ] Verifier：20+ 负例夹具以预期消息失败；整个 codegen 语料通过 verifier。
 - [ ] Folder：穷举单测表绿；差分语料绿。
