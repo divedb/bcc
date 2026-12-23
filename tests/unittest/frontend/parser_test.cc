@@ -263,5 +263,108 @@ TEST_F(ParserTest, ExcessInitializerWarning) {
   EXPECT_TRUE(HasDiag(diag::err_excess_initializers));
 }
 
+//===----------------------------------------------------------------------===//
+// GNU __attribute__ (phase 0: parse-and-ignore; docs/design/attribute.md)
+//===----------------------------------------------------------------------===//
+
+TEST_F(ParserTest, GnuAttributePostfixOnFunctionDecl) {
+  Parse("int f(void) __attribute__((noreturn));");
+  EXPECT_EQ(NumErrors(), 0u);
+  EXPECT_EQ(NumWarnings(), 1u);  // noreturn: known, semantics pending
+  EXPECT_TRUE(HasDiag(diag::warn_attribute_ignored));
+  EXPECT_EQ(TypeOf("f"), "int (void)");
+}
+
+TEST_F(ParserTest, GnuAttributeDunderSpelling) {
+  Parse("int f(void) __attribute__((__noreturn__));");
+  EXPECT_EQ(NumErrors(), 0u);
+  EXPECT_TRUE(HasDiag(diag::warn_attribute_ignored));
+}
+
+TEST_F(ParserTest, GnuAttributeShortKeywordSpelling) {
+  Parse("__attribute((packed)) struct S { char c; int i; };");
+  EXPECT_EQ(NumErrors(), 0u);
+  EXPECT_TRUE(HasDiag(diag::warn_attribute_ignored));
+}
+
+TEST_F(ParserTest, GnuAttributeWithArguments) {
+  Parse("int a __attribute__((aligned(8)));"
+        "int f(const char *fmt, ...) __attribute__((format(printf, 1, 2)));");
+  EXPECT_EQ(NumErrors(), 0u);
+  EXPECT_EQ(NumWarnings(), 1u);  // aligned; format is ignored silently
+  EXPECT_EQ(TypeOf("a"), "int");
+}
+
+TEST_F(ParserTest, GnuAttributeEmptyListAndLeadingCommas) {
+  Parse("int f(void) __attribute(());"
+        "int g(void) __attribute((,,,unused));");
+  EXPECT_EQ(NumErrors(), 0u);
+  EXPECT_EQ(NumWarnings(), 1u);
+}
+
+TEST_F(ParserTest, GnuAttributeMultipleAndChained) {
+  Parse("__attribute__((unused)) __attribute__((used)) int x;");
+  EXPECT_EQ(NumErrors(), 0u);
+  EXPECT_EQ(NumWarnings(), 2u);
+  EXPECT_EQ(TypeOf("x"), "int");
+}
+
+TEST_F(ParserTest, GnuAttributeAllGrammarPositions) {
+  Parse("__attribute__((deprecated)) int g;"           // prefix, file scope
+        "int __attribute__((unused)) h(int x);"         // mid: after specifiers
+        "int k(int) __attribute__((pure));"             // postfix, declarator
+        "struct S __attribute__((deprecated)) {"        // tag definition
+        "  int x __attribute__((unused));"              // field postfix
+        "};"
+        "void f(void) { __attribute__((fallthrough)); }"  // statement
+        );
+  EXPECT_EQ(NumErrors(), 0u);
+  EXPECT_EQ(NumWarnings(), 2u);  // unused (mid) + unused (field)
+  EXPECT_EQ(TypeOf("g"), "int");
+  EXPECT_EQ(TypeOf("k"), "int (int)");
+}
+
+TEST_F(ParserTest, GnuAttributeBlockScopePrefix) {
+  Parse("void f(void) { __attribute__((unused)) int x; x = 1; }");
+  EXPECT_EQ(NumErrors(), 0u);
+  EXPECT_EQ(NumWarnings(), 1u);
+}
+
+TEST_F(ParserTest, GnuAttributeCaseFallthroughSqliteForm) {
+  // The exact shape sqlite3.c feeds us: macro-carried keyword, expanded
+  // after a case label onto a null statement.
+  Parse("#define FALL __attribute__((fallthrough))\n"
+        "void f(int x) { switch (x) { case 1: FALL; case 2: break; "
+        "default: break; } }");
+  EXPECT_EQ(NumErrors(), 0u);
+  EXPECT_EQ(NumWarnings(), 0u);  // fallthrough: ignored, analysis-only
+}
+
+TEST_F(ParserTest, GnuAttributeKeywordAsName) {
+  Parse("int f(void) __attribute__((const));");
+  EXPECT_EQ(NumErrors(), 0u);
+  EXPECT_EQ(NumWarnings(), 0u);
+}
+
+TEST_F(ParserTest, GnuAttributeUnknownWarns) {
+  Parse("int f(void) __attribute__((zzz));");
+  EXPECT_EQ(NumErrors(), 0u);
+  EXPECT_EQ(NumWarnings(), 1u);
+  EXPECT_TRUE(HasDiag(diag::warn_unknown_attribute_ignored));
+}
+
+TEST_F(ParserTest, GnuAttributeOnlyDeclaration) {
+  Parse("__attribute__((zzz));");
+  EXPECT_EQ(NumErrors(), 0u);
+  EXPECT_TRUE(HasDiag(diag::warn_unknown_attribute_ignored));
+}
+
+TEST_F(ParserTest, GnuAttributeMalformedRecovers) {
+  // Missing closers: diagnose, recover to ';', keep parsing the TU.
+  Parse("int f(void) __attribute__((noreturn; int g;");
+  EXPECT_GE(NumErrors(), 1u);
+  EXPECT_EQ(TypeOf("g"), "int");
+}
+
 }  // namespace
 }  // namespace bcc

@@ -4,6 +4,7 @@
 
 #include "bcc/basic/diagnostic.hh"
 #include "bcc/basic/diagnostic_ids.hh"
+#include "bcc/basic/gnu_attrs.hh"
 #include "bcc/common/string_util.hh"
 #include "bcc/lex/numeric_literal.hh"
 #include "bcc/lex/token.hh"
@@ -444,89 +445,13 @@ bool IsKnownBuiltin(std::string_view name) {
   return false;
 }
 
-// Recognized __has_attribute names.
+// Recognized __has_attribute names. Delegates to the registry shared with
+// the parser's GNU-attribute handling (bcc/basic/gnu_attrs.hh) so the
+// contract "`__has_attribute` true ⇒ the parser accepts the syntax" holds.
+// Lookup normalizes `__name__` spellings, matching clang's
+// clang::hasAttribute.
 bool IsKnownAttribute(std::string_view name) {
-  static constexpr const char* kAttributes[] = {
-      "alias",
-      "aligned",
-      "alloc_size",
-      "always_inline",
-      "artificial",
-      "assume_aligned",
-      "cleanup",
-      "cold",
-      "__cold__",
-      "const",
-      "constructor",
-      "copy",
-      "deprecated",
-      "designated_init",
-      "destructor",
-      "error",
-      "__error__",
-      "externally_visible",
-      "fallthrough",
-      "__fallthrough__",
-      "flatten",
-      "force_align_arg_pointer",
-      "format",
-      "format_arg",
-      "gnu_inline",
-      "hot",
-      "ifunc",
-      "interrupt",
-      "leaf",
-      "malloc",
-      "mode",
-      "no_icf",
-      "no_instrument_function",
-      "no_profile_instrument_function",
-      "no_reorder",
-      "no_sanitize_address",
-      "no_sanitize_thread",
-      "no_sanitize_undefined",
-      "noipa",
-      "noinline",
-      "noclone",
-      "noomit_frame_pointer",
-      "noplt",
-      "noreturn",
-      "notail_calls",
-      "nonnull",
-      "optimize",
-      "packed",
-      "patchable_function_entry",
-      "pure",
-      "remove_args",
-      "retain",
-      "returns_nonnull",
-      "returns_twice",
-      "section",
-      "sentinel",
-      "simd",
-      "stack_protect",
-      "symver",
-      "target",
-      "target_clones",
-      "tiny",
-      "tm_regparm",
-      "transaction_callable",
-      "transaction_cancel",
-      "transaction_may_cancel",
-      "unused",
-      "used",
-      "vec_type_hint",
-      "visibility",
-      "warning",
-      "__warning__",
-      "weak",
-      "weakref",
-      "warn_if_not_aligned",
-  };
-  for (auto* a : kAttributes) {
-    if (name == a) return true;
-  }
-  return false;
+  return IsKnownGnuAttrName(name);
 }
 
 // Strips a single layer of surrounding double underscores: "__c_alignas__"

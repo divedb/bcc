@@ -53,6 +53,8 @@ enum class TokenKind : uint16_t {
   kNoreturn,      // _Noreturn
   kStaticAssert,  // _Static_assert
   kThreadLocal,   // _Thread_local
+  kGnuAttribute,  // __attribute__
+  kGnuAttributeAlt,  // __attribute (GCC's short spelling)
 
   //===----------------------------------------------------------------------===//
   // Punctuator
@@ -192,6 +194,8 @@ inline constexpr std::string_view kTokenKindNames[] = {
     "_Noreturn",       // kNoreturn
     "_Static_assert",  // kStaticAssert
     "_Thread_local",   // kThreadLocal
+    "__attribute__",   // kGnuAttribute
+    "__attribute",     // kGnuAttributeAlt
 
     "l_square",             // kLSquare
     "r_square",             // kRSquare
@@ -287,11 +291,12 @@ constexpr bool IsStringLiteralKind(TokenKind kind) noexcept {
 }
 
 /// The C keyword token kinds occupy a contiguous range at the front of the
-/// enum, from kAuto through kThreadLocal inclusive. Keeping this range dense
+/// enum, from kAuto through kGnuAttributeAlt inclusive (including the two
+/// GNU attribute spellings). Keeping this range dense
 /// lets the IdentifierTable seed every keyword by iterating [kFirstKeyword,
 /// kLastKeyword] and looking up its spelling via TokenKindName().
 inline constexpr TokenKind kFirstKeyword = TokenKind::kAuto;
-inline constexpr TokenKind kLastKeyword = TokenKind::kThreadLocal;
+inline constexpr TokenKind kLastKeyword = TokenKind::kGnuAttributeAlt;
 
 constexpr bool IsKeywordKind(TokenKind kind) noexcept {
   auto v = static_cast<uint16_t>(kind);
@@ -300,8 +305,16 @@ constexpr bool IsKeywordKind(TokenKind kind) noexcept {
          v <= static_cast<uint16_t>(kLastKeyword);
 }
 
+/// Both spellings of the GNU attribute keyword: `__attribute__` and
+/// `__attribute`.
+constexpr bool IsGnuAttributeStart(TokenKind kind) noexcept {
+  return kind == TokenKind::kGnuAttribute ||
+         kind == TokenKind::kGnuAttributeAlt;
+}
+
 static_assert(IsKeywordKind(TokenKind::kAuto));
 static_assert(IsKeywordKind(TokenKind::kThreadLocal));
+static_assert(IsKeywordKind(TokenKind::kGnuAttributeAlt));
 static_assert(!IsKeywordKind(TokenKind::kIdentifier));
 static_assert(!IsKeywordKind(TokenKind::kLSquare));
 

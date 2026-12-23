@@ -1,6 +1,12 @@
 # `__attribute__` 支持设计
 
-> **状态**：设计稿（阶段 0 待实施）。
+> **状态**：阶段 0 已实施（2026-12-23）——词法关键字、`ParseGNUAttributes`
+> 六类语法位置挂点、共享注册表（`basic/gnu_attrs.hh`）与两个 warning
+> 诊断全部落地；验收：前端单测 166/166（含 13 个属性用例）、全部单测
+> 套件绿、pp/lexer 回归与基线一致、sqlite3.c 属性相关错误清零
+> （`__has_attribute(fallthrough)` 守卫的 43 处使用全部通过解析，
+> 仅剩 2 个与属性无关的整型字面量 warning）。阶段 1（packed/aligned
+> 语义）待实施。
 > **依据**：clang 机制调研见
 > [`docs/frontend/clang-attribute-pipeline.md`](../frontend/clang-attribute-pipeline.md)
 > （本文所有"clang 如何做"的结论均有该文源码出处）；ABI 侧约束见

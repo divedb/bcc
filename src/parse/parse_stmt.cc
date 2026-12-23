@@ -8,6 +8,18 @@ namespace bcc {
 //===----------------------------------------------------------------------===//
 
 StmtResult Parser::ParseStatement() {
+  // GNU attributes prefixing a statement — most notably
+  // `case 1: __attribute__((fallthrough));` (the sqlite form). Phase 0:
+  // parse and ignore; the attributed statement (usually the null statement)
+  // is parsed normally afterwards.
+  if (IsGnuAttributeStart(tok_.GetKind())) {
+    MaybeParseGNUAttributes();
+    if (TokIs(TokenKind::kSemi)) {
+      return sema_.ActOnNullStmt(ConsumeToken());
+    }
+    return ParseStatement();
+  }
+
   switch (tok_.GetKind()) {
     case TokenKind::kLBrace:
       return ParseCompoundStatement(Scope::kBlock | Scope::kDecl);

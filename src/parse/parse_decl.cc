@@ -1,4 +1,5 @@
 #include "bcc/ast/ast_context.hh"
+#include "bcc/basic/gnu_attrs.hh"
 #include "bcc/parse/parser.hh"
 #include "bcc/pp/identifier_table.hh"
 
@@ -27,6 +28,15 @@ void Parser::ParseExternalDeclaration() {
       break;
   }
 
+  // GNU attributes may prefix the declaration (`__attribute__((x)) int
+  // f(void);`); phase 0 parses and ignores them.
+  MaybeParseGNUAttributes();
+  if (TokIs(TokenKind::kSemi)) {
+    // `__attribute__((x));` — an attribute-only declaration.
+    ConsumeToken();
+    return;
+  }
+
   if (!IsDeclarationSpecifier()) {
     Diag(tok_, diag::err_expected) << "declaration";
     SkipUntil({TokenKind::kSemi});
@@ -49,6 +59,119 @@ void Parser::ParseExternalDeclaration() {
       ParseDeclGroup(ds, DeclaratorContext::kFile, &decl_end,
                      /*allow_function_def=*/true);
   for (Decl* d : decls) tu->AddDecl(d);
+}
+
+//===----------------------------------------------------------------------===//
+// GNU __attribute__ (phase 0: parse-and-ignore).
+//
+// Grammar (GCC extension, mirrored from Clang's ParseGNUAttributes):
+//   attribute-specifier: __attribute__ ( ( attribute-list ) )
+//   attribute-list: empty | attr (',' attr)*   — leading commas tolerated
+//   attr: name | name '(' balanced-token-sequence ')'
+//   name: identifier, or a keyword spelled as an attribute (e.g. const)
+// The syntax layer never consults the attribute table — recognition and
+// diagnostics happen in MaybeParseGNUAttributes via the shared registry
+// (bcc/basic/gnu_attrs.hh), exactly like Clang defers to Sema.
+//===----------------------------------------------------------------------===//
+
+std::vector<Parser::ParsedGnuAttr> Parser::ParseGNUAttributes() {
+  std::vector<ParsedGnuAttr> attrs;
+
+  while (IsGnuAttributeStart(tok_.GetKind())) {
+    ConsumeToken();
+
+    if (!TryConsumeToken(TokenKind::kLParen)) {
+      Diag(tok_, diag::err_expected_after) << "__attribute__" << "'('";
+      SkipUntil({TokenKind::kRParen}, kStopAtSemi);
+      return attrs;
+    }
+    if (!TryConsumeToken(TokenKind::kLParen)) {
+      Diag(tok_, diag::err_expected_after) << "'('" << "'('";
+      SkipUntil({TokenKind::kRParen}, kStopAtSemi);
+      return attrs;
+    }
+
+    // The attribute list. Empty (`()`) is legal; so are leading commas
+    // (`__attribute__((,,,foo))`) — Clang tolerates the same.
+    do {
+      while (TryConsumeToken(TokenKind::kComma)) {
+      }
+
+      if (!TokIs(TokenKind::kIdentifier) && !IsKeywordKind(tok_.GetKind())) {
+        break;  // empty list, ')', or junk — the closer below diagnoses
+      }
+
+      ParsedGnuAttr attr;
+      attr.name = tok_.GetIdentifierInfo();
+      attr.loc = ConsumeToken();
+
+      if (TokIs(TokenKind::kLParen)) {
+        attr.has_args = true;
+        SkipGNUAttributeArgs();
+      }
+      attrs.push_back(attr);
+    } while (TokIs(TokenKind::kComma));
+
+    // Two closers; recover like Clang (skip to ')' or ';') so a broken
+    // attribute never kills the surrounding declaration.
+    for (int i = 0; i < 2; ++i) {
+      if (ExpectAndConsume(TokenKind::kRParen, diag::err_expected_rparen)) {
+        SkipUntil({TokenKind::kRParen}, kStopAtSemi);
+      }
+    }
+  }
+
+  return attrs;
+}
+
+void Parser::SkipGNUAttributeArgs() {
+  // tok_ is '(' — the argument-region opener. Consume through the matching
+  // ')', balancing (), [] and {} so nested groups (aligned(8),
+  // format(printf, 1, 2), macro-expanded payloads) stay intact. String
+  // literals are single tokens, so parens inside them cannot unbalance.
+  ConsumeToken();
+  unsigned depth = 1;
+  while (depth > 0 && !TokIs(TokenKind::kEOF)) {
+    switch (tok_.GetKind()) {
+      case TokenKind::kLParen:
+      case TokenKind::kLSquare:
+      case TokenKind::kLBrace:
+        ++depth;
+        break;
+      case TokenKind::kRParen:
+      case TokenKind::kRSquare:
+      case TokenKind::kRBrace:
+        --depth;
+        break;
+      default:
+        break;
+    }
+    ConsumeToken();
+  }
+}
+
+void Parser::MaybeParseGNUAttributes() {
+  if (!IsGnuAttributeStart(tok_.GetKind())) return;
+
+  for (const ParsedGnuAttr& attr : ParseGNUAttributes()) {
+    std::string_view name =
+        attr.name != nullptr ? attr.name->GetName() : std::string_view{};
+    switch (LookupGnuAttr(name)) {
+      case GnuAttrKind::kUnknown:
+        Diag(attr.loc, diag::warn_unknown_attribute_ignored) << name;
+        break;
+      case GnuAttrKind::kPacked:
+      case GnuAttrKind::kAligned:
+      case GnuAttrKind::kNoReturn:
+      case GnuAttrKind::kUsed:
+      case GnuAttrKind::kUnused:
+        // Known, semantics pending (phase 1/2): warn honestly, compile on.
+        Diag(attr.loc, diag::warn_attribute_ignored) << name;
+        break;
+      case GnuAttrKind::kIgnored:
+        break;  // parse-and-drop is complete for these
+    }
+  }
 }
 
 //===----------------------------------------------------------------------===//
@@ -282,6 +405,10 @@ void Parser::ParseStructUnionSpecifier(DeclSpec& ds, SourceLocation kw_loc,
     name_loc = ConsumeToken();
   }
 
+  // GNU attributes on the tag (`struct S __attribute__((packed)) { ... }`)
+  // are consumed before deciding the tag use kind.
+  MaybeParseGNUAttributes();
+
   Sema::TagUseKind use;
   if (TokIs(TokenKind::kLBrace)) {
     use = Sema::TagUseKind::kDefinition;
@@ -332,6 +459,10 @@ void Parser::ParseStructDeclarationList(RecordDecl* record,
       continue;
     }
 
+    // GNU attributes may prefix a member declaration
+    // (`__attribute__((x)) int field;`).
+    MaybeParseGNUAttributes();
+
     if (!IsDeclarationSpecifier()) {
       Diag(tok_, diag::err_expected) << "member declaration";
       SkipUntil({TokenKind::kSemi});
@@ -358,7 +489,12 @@ void Parser::ParseStructDeclarationList(RecordDecl* record,
 
     for (;;) {
       Declarator d(ds, DeclaratorContext::kMember);
-      if (!TokIs(TokenKind::kColon)) ParseDeclarator(d);
+      if (!TokIs(TokenKind::kColon)) {
+        ParseDeclarator(d);
+        // GNU attributes after the member declarator
+        // (`int x __attribute__((aligned(8)));`).
+        MaybeParseGNUAttributes();
+      }
 
       Expr* bit_width = nullptr;
       if (TryConsumeToken(TokenKind::kColon)) {
@@ -494,8 +630,14 @@ std::vector<Decl*> Parser::ParseDeclGroup(DeclSpec& ds,
                                           bool allow_function_def) {
   std::vector<Decl*> decls;
 
+  // GNU attributes may sit between the specifiers and the declarator
+  // (`int __attribute__((x)) f(void);`), or trail the declarator
+  // (`int f(void) __attribute__((x));`) — both are consumed here.
+  MaybeParseGNUAttributes();
+
   Declarator d(ds, context);
   ParseDeclarator(d);
+  MaybeParseGNUAttributes();
 
   // Function definition: a function declarator directly followed by '{'.
   if (allow_function_def && d.IsFunctionDeclarator() && !d.GetChunks().empty()) {
@@ -537,6 +679,7 @@ std::vector<Decl*> Parser::ParseDeclGroup(DeclSpec& ds,
   while (TryConsumeToken(TokenKind::kComma)) {
     Declarator next(ds, context);
     ParseDeclarator(next);
+    MaybeParseGNUAttributes();
     process_declarator(next);
   }
 
@@ -562,6 +705,9 @@ std::vector<Decl*> Parser::ParseSimpleDeclaration(DeclaratorContext context,
     if (decl_end) *decl_end = tok_.GetLocation();
     return decls;
   }
+
+  // GNU attributes may prefix the specifiers at block scope / for-inits.
+  MaybeParseGNUAttributes();
 
   DeclSpec ds;
   ParseDeclarationSpecifiers(ds);

@@ -136,6 +136,33 @@ class Parser {
   std::vector<Decl*> ParseSimpleDeclaration(DeclaratorContext context,
                                             SourceLocation* decl_end);
 
+  /// \brief One parsed `__attribute__((name(args)))` entry, pre-Sema.
+  ///        Phase 0: collected for diagnostics only, then dropped
+  ///        (parse-and-ignore); phase 1 will hand them to Sema
+  ///        (docs/design/attribute.md).
+  struct ParsedGnuAttr {
+    const IdentifierInfo* name = nullptr;
+    SourceLocation loc;
+    bool has_args = false;
+  };
+
+  /// \brief Parses zero or more consecutive `__attribute__((...))`
+  ///        specifiers. Grammar per GCC/Clang: double parens, comma-
+  ///        separated attribute list, leading commas and empty lists
+  ///        allowed, `__name__` spellings. Argument regions are balanced-
+  ///        skipped, not interpreted (phase 0).
+  std::vector<ParsedGnuAttr> ParseGNUAttributes();
+
+  /// \brief Skips a balanced `(...)` argument region; tok_ must be '('.
+  void SkipGNUAttributeArgs();
+
+  /// \brief Grammar-position hook: if the current token starts a GNU
+  ///        attribute specifier, parses all consecutive ones, diagnoses
+  ///        each name via the shared registry (unknown / semantics-pending
+  ///        → warning; recognized-and-complete → silent) and drops them.
+  ///        Never blocks compilation.
+  void MaybeParseGNUAttributes();
+
   void ParseDeclarator(Declarator& d);
   void ParseDirectDeclarator(Declarator& d);
   void ParseParenDeclarator(Declarator& d);

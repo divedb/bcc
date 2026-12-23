@@ -13,6 +13,7 @@ add_library(bcc_basic
   basic/diagnostic.cc
   basic/diagnostic_options.cc
   basic/file_manager.cc
+  basic/gnu_attrs.cc
   basic/line_table.cc
   basic/source_manager.cc
   basic/text_diagnostic_printer.cc

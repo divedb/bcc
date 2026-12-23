@@ -186,6 +186,12 @@ DIAG(err_expected_equal_designator, kError, "",
 DIAG(err_static_assert_expected_string, kError, "",
      "expected string literal for diagnostic message in static_assert")
 
+// GNU __attribute__ diagnostics
+DIAG(warn_unknown_attribute_ignored, kWarning, "ignored-attributes",
+     "unknown attribute '%0' ignored")
+DIAG(warn_attribute_ignored, kWarning, "ignored-attributes",
+     "'%0' attribute ignored")
+
 //===----------------------------------------------------------------------===//
 // Sema: declaration diagnostics
 //===----------------------------------------------------------------------===//
