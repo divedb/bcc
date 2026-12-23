@@ -30,6 +30,62 @@
 
 ---
 
+## 崩溃 — 预处理器段错误(2026-12-23 远端基线发现,阻塞回归套件)
+
+> **复现环境**:阿里云 ECS `ecs-user@47.114.108.14`(Ubuntu 26.04 x86-64,
+> gcc 15.2,`cmake -S . -B build -DCMAKE_BUILD_TYPE=Release &&
+> cmake --build build -j2`,clang 21.1.8)。三例均在 bcc 进程内 SIGSEGV
+> (退出码 139),与差分对照的 clang 无关——`pp_dump` 单独跑同一输入即可
+> 复现,不经过 runner、不调用 clang。
+> **如何测出**:跑 pp/lexer 回归套件时进程中途段错误且无 gtest 最终摘要;
+> 用 `--gtest_filter` 单跑定位到具体用例号;再用 `pp_dump` 直接跑该输入
+> 确认崩溃在 bcc 自身;最后对两套件目录全部 `.c` 逐个 `pp_dump` 普查,
+> 退出码 ≥130 的输入全量只有下列三例(普查即下文 C1–C3,无其他)。
+> 注:2026-12-19 备忘(本地 32 核/clang-24 机器)回归 993 项能跑完,
+> 未记录崩溃——三例可能是 UB 在不同工具链/优化级别下的显性化,
+> 建议先用 `-fsanitize=address` 或 `-O0 -g` 构建确认根因,再修。
+
+### C1. `#pragma GCC poison` → 段错误
+
+- **输入**:`tests/regression/preprocessor/clang_c/pragma_poison.c`
+- **套件现象**:`./build/tests/regression/preprocessor/bcc_pp_regression`
+  跑到第 184 号用例(`GetParam() = clang_c/pragma_poison.c`)段错误,
+  输出止于 `[ RUN ] .../184`,无摘要;`--gtest_filter="*OutputMatchesClang/184"`
+  单跑同样 139。
+- **最小复现**:
+  ```sh
+  ./build/pp_dump -P -I tests/regression/preprocessor/clang_c \
+    tests/regression/preprocessor/clang_c/pragma_poison.c   # exit 139
+  ```
+- **输入特征**:直接 `#pragma GCC poison rindex` 与经 `_Pragma`
+  间接 poison(`#define BAR _Pragma("GCC poison XYZW")`)混用。
+
+### C2. `#pragma mark`(带撇号)→ 段错误
+
+- **输入**:`tests/regression/lexer/clang_c/pragma-mark.c`
+- **套件现象**:`./build/tests/regression/lexer/bcc_lex_regression` 在第
+  55 号用例段错误(`GetParam()` 推定为 `clang_c/pragma-mark.c`:54 号
+  `pedantic-macro-interplay.c` 有显式 FAILED 行,枚举按 `.c` 字母序),
+  套件中止,无摘要。
+- **最小复现**:
+  ```sh
+  ./build/pp_dump -P tests/regression/lexer/clang_c/pragma-mark.c  # exit 139
+  ```
+- **输入特征**:`#pragma mark Mike's world` 与 `_Pragma("mark foo ' bar")`
+  ——pragma 文本含未配对的单引号。
+
+### C3. `#pragma message` → 段错误
+
+- **输入**:`tests/regression/lexer/clang_c/pragma-message.c`
+- **套件现象**:排除 55 号后 lexer 套件改在 56 号(本例)段错误;
+  `pragma-message2.c` 不崩(普查已覆盖)。
+- **最小复现**:
+  ```sh
+  ./build/pp_dump -P tests/regression/lexer/clang_c/pragma-message.c  # exit 139
+  ```
+
+---
+
 ## P0 — 静默语义错误(最优先:比硬错误危险,产出错误代码而不报错)
 
 ### 1. volatile(load/store 无 volatile 标志)
@@ -220,7 +276,9 @@ definition 已由两遍 emit 解决,`common` 非必需 → 低优先级。
 
 1. **P0**:`volatile` 标志(改动最小、消除静默错误)
 2. **P0**:atomic(load/store 标志 + atomicrmw/cmpxchg/fence + stdatomic.h)
-3. **P1**:`ConstantExpr`(修掉唯一"能 parse 但降不下来"的初始化器硬报错)
+3. **崩溃 C1–C3**:三处 pragma 段错误(先 ASan 定根因;阻塞 lexer 回归
+   套件与 pp 回归第 184 号起的用例)
+4. **P1**:`ConstantExpr`(修掉唯一"能 parse 但降不下来"的初始化器硬报错)
 4. **P1**:`va_arg`(intrinsics 机制 + kVAArg 指令,变参函数定义)
 5. **P1**:`_Thread_local`(parser + IR 两头补)
 6. **P1**:VLA(动态 alloca + stacksave/restore;或先声明 `__STDC_NO_VLA__`)
@@ -249,3 +307,33 @@ definition 已由两遍 emit 解决,`common` 非必需 → 低优先级。
   差异或 23.1.8→24 版本偏差,另行跟踪
 - 单测基线:bcc_basic 19 + lex 89 + pp 358 + as 17 + frontend 153 +
   ir 7(use-list,Step 0.1 新增)= 643 全绿
+
+## 测试环境备忘(2026-12-23 远端基线)
+
+- **环境**:阿里云 ECS `ecs-user@47.114.108.14`(Ubuntu 26.04,2 核 1GB,
+  gcc 15.2,cmake 4.2.3/clang 21.1.8 均 apt 安装)。源码由本地 macOS 以
+  `rsync -az --exclude=.git --exclude=build` 推送至 `~/bcc`,构建产物
+  `~/bcc/build`;本地是唯一编辑源(双向校验无差异)。
+- **两个缺失 include 修复**(gcc 15 收紧传递包含后裸露,老工具链被
+  `<memory>` 等间接包含掩盖):`include/bcc/support/apvalue.hh` 补
+  `<cstdint>/<string>/<variant>/<vector>`;`tests/unittest/pp/
+  preprocessor_test.cc` 补 `<algorithm>`。
+- **本地 macOS(13.1 SDK/clang 14)仍无法构建**(未修,三处环境级):
+  `file_manager.hh` 的 `ino_t` 缺 `<sys/types.h>`;`std::bit_cast`
+  (ir_context.cc/ir_printer.cc);`fs_util.hh` 的 `constexpr std::string`。
+- **ctest 须从 `build/tests` 跑**(`ctest --test-dir build/tests`):
+  `enable_testing()` 位于 `tests/` 子目录,`build/` 根下无
+  CTestTestfile,从根跑会报 "No tests were found"。
+- **ABI 差分测试的工具必须传绝对路径**
+  (`BCC_TEST_LLVM_CLANG=/usr/bin/clang BCC_TEST_C_COMPILER=/usr/bin/gcc`):
+  `FindTool` 对 env 值按相对路径 `access()` 判定,裸名 `clang` 会静默
+  判为不可用、7 个差分用例全 SKIPPED。
+- **远端基线结果**:单测 662 全绿(basic 19/lex 89/pp 358/as 17/
+  ir 26/frontend 153)+ ABI 差分 9/9;pp 回归 268 跑(除 C1)253 过
+  15 败(macro_paste_*/macro_rescan/ucn-*/stdint 等,待区分 clang 21
+  与作者 clang 24 的版本偏差);lexer 回归被 C2/C3 阻断;`cc_dump
+  -emit-ir` 正常(ABI §1 布局 `{i8, [7 x i8], i64}` 实证)。
+- **sqlite3.c 基线**(需 `-I/usr/include -I/usr/include/x86_64-linux-gnu`):
+  推进至 23099 行;错误普查:地址常量折叠(`&arr[常量]`/`&成员`)102、
+  `va_*` 未声明 125、表达式解析 76、`__atomic_*`/`__ATOMIC_*` 68;
+  另 `__WORDSIZE` 判成 32 导致 glibc 找 `gnu/stubs-32.h`(预定义宏缺口)。
