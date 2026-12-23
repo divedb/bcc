@@ -1,6 +1,10 @@
 #pragma once
 
+#include <cstdint>
 #include <memory>
+#include <string>
+#include <variant>
+#include <vector>
 
 #include "bcc/support/apfloat.hh"
 #include "bcc/support/apint.hh"

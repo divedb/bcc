@@ -1,5 +1,6 @@
 #include "bcc/pp/preprocessor.hh"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <random>
