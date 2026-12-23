@@ -428,6 +428,47 @@ TEST_F(SemaTest, StaticInitMustBeConstant) {
   EXPECT_EQ(NumErrors(), 0u);  // address constants are fine
 }
 
+// Characterization test: the constant evaluator folds only direct address
+// constants (&x, array decay). LValue paths with a member access or a
+// constant element index do not fold yet:
+//   &(((T*)0)->m)   — offsetof (stdlib's definition, sqlite's
+//                     deliberate_fall_through-era idiom)
+//   &g.m            — member of a named global object
+//   &arr[i]         — constant-index element (sqlite's
+//                     &sqlite3UpperToLower[256-OP_Ne] family)
+// Each form currently diagnoses. When the APValue LValue-with-offset path
+// lands in const_eval, FLIP the expectations below: every Parse must be
+// error-free (the offsetof one additionally proves the offset value; see
+// the packed-layout tests in parser_test.cc, which had to work around
+// this gap with sizeof inference). Tracked in TODO.md's 2026-12-23
+// remote-baseline census (102× err_init_element_not_constant in
+// sqlite3.c) and docs/design/attribute.md §4.5.
+TEST_F(SemaTest, OffsetofStyleAddressConstantsNotYetFoldable) {
+  // Contrast case: direct object address and array decay DO fold.
+  Parse("int x; int a[3]; int *p = &x; int *q = a;");
+  EXPECT_EQ(NumErrors(), 0u);
+
+  // offsetof — &(((T*)0)->member) — is not an ICE yet.
+  Parse("#include <stddef.h>\n"
+        "struct P { char c; int x; };"
+        "_Static_assert(offsetof(struct P, x) == 4, \"offsetof\");");
+  EXPECT_TRUE(HasDiag(diag::err_static_assert_expression_is_not_constant));
+
+  // The same expression as a global initializer: not an address constant.
+  Parse("struct P { char c; int x; };"
+        "int *g = &(((struct P*)0)->x);");
+  EXPECT_TRUE(HasDiag(diag::err_init_element_not_constant));
+
+  // Member path on a named object: not folded either.
+  Parse("struct P { char c; int x; }; struct P g;"
+        "int *m = &g.x;");
+  EXPECT_TRUE(HasDiag(diag::err_init_element_not_constant));
+
+  // Constant-index element path: not folded either.
+  Parse("int arr[10]; int *e = &arr[2];");
+  EXPECT_TRUE(HasDiag(diag::err_init_element_not_constant));
+}
+
 TEST_F(SemaTest, LocalInitNeedNotBeConstant) {
   Parse("int g(void); void f(void) { int x = g(); }");
   EXPECT_EQ(NumErrors(), 0u);

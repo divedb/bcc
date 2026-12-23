@@ -242,7 +242,10 @@ uint64_t field_align_bits = field_packed ? 8  // 1 字节
   `&(((T*)0)->member)` 依赖常量求值器的 LValue 路径(bcc 尚未实现,
   即 sqlite 102 个"地址常量"错误同族),阶段 1 测试改用 sizeof 推断
   (如 packed {char,int} 的 sizeof==5 唯一蕴含 x 在偏移 1)+ IR 文本
-  断言(`<{}>` 字节布局/GEP 索引)。
+  断言(`<{}>` 字节布局/GEP 索引)。该缺口已由特征测试钉死:
+  `sema_test.cc` 的 `OffsetofStyleAddressConstantsNotYetFoldable`
+  (覆盖 `&(((T*)0)->m)`、`&g.m`、`&arr[i]` 三种形态,LValue 路径
+  落地后翻转断言即为验收)。
 
 ### 4.6 `__has_attribute` 契约
 
