@@ -127,25 +127,82 @@ class StructType final : public Type {
   bool is_opaque_ = false;
 };
 
-/// \brief Function type: return type, parameter types, variadic flag.
+/// \brief ABI parameter/return attributes carried on function signatures
+///        (LLVM's `signext`, `zeroext`, `byval(<ty>)`, `sret(<ty>)`). They
+///        are properties of the *signature* — the x86-64 SysV calling
+///        convention is fixed by the C declaration — so they live on the
+///        FunctionType, which CallInst already carries: definitions,
+///        declarations and every call site stay consistent by construction.
+enum class ParamAttr : uint16_t {
+  kNone = 0,
+  kSignExt = 1 << 0,  ///< `signext`: value is/should be sign-extended to 32 bits
+  kZeroExt = 1 << 1,  ///< `zeroext`: value is/should be zero-extended to 32 bits
+  kByVal = 1 << 2,   ///< `byval(<ty>)`: hidden memcpy of the pointee at the call
+  kSRet = 1 << 3,    ///< `sret(<ty>)`: hidden first parameter, the return slot
+};
+
+constexpr ParamAttr operator|(ParamAttr a, ParamAttr b) noexcept {
+  return static_cast<ParamAttr>(static_cast<uint16_t>(a) |
+                                static_cast<uint16_t>(b));
+}
+constexpr ParamAttr operator&(ParamAttr a, ParamAttr b) noexcept {
+  return static_cast<ParamAttr>(static_cast<uint16_t>(a) &
+                                static_cast<uint16_t>(b));
+}
+constexpr bool HasAttr(ParamAttr a, ParamAttr flag) noexcept {
+  return (static_cast<uint16_t>(a) & static_cast<uint16_t>(flag)) != 0;
+}
+
+/// \brief Function type: return type, parameter list (+ variadic flag).
+///
+/// Parameters are `ParamInfo`: the ABI-lowered type plus attributes. A C
+/// aggregate parameter may be *coerced* into one or two scalar parameters
+/// (e.g. `struct {int,int}` becomes `i64`), so the IR parameter count can
+/// exceed the C parameter count; an aggregate returned in memory adds a
+/// hidden first `ptr sret(<ty>)` parameter (the C return becomes `void`).
 class FunctionType final : public Type {
  public:
-  FunctionType(const Type* ret, std::vector<const Type*> params,
-               bool is_variadic)
-      : Type(TypeKind::kFunction), ret_(ret), params_(std::move(params)),
+  struct ParamInfo {
+    /// The lowered parameter type (scalar piece, `ptr` for byval/sret).
+    const Type* type = nullptr;
+    ParamAttr attrs = ParamAttr::kNone;
+    /// The aggregate type a byval/sret pointer points at.
+    const Type* pointee = nullptr;
+    /// byval/sret copy alignment (0: not specified).
+    uint64_t align = 0;
+  };
+
+  FunctionType(const Type* ret, std::vector<ParamInfo> params,
+               bool is_variadic, ParamAttr ret_attrs = ParamAttr::kNone)
+      : Type(TypeKind::kFunction),
+        ret_(ret),
+        ret_attrs_(ret_attrs),
+        params_(std::move(params)),
         is_variadic_(is_variadic) {}
 
   const Type* GetReturnType() const noexcept { return ret_; }
-  const std::vector<const Type*>& GetParams() const noexcept {
+
+  /// Return attributes (`signext`/`zeroext` on small-integer returns).
+  ParamAttr GetReturnAttrs() const noexcept { return ret_attrs_; }
+
+  /// The full parameter list (types + attributes), in signature order.
+  const std::vector<ParamInfo>& GetParamInfos() const noexcept {
     return params_;
   }
+
+  /// The number of (lowered) parameters.
+  unsigned GetNumParams() const noexcept {
+    return static_cast<unsigned>(params_.size());
+  }
+
   bool IsVariadic() const noexcept { return is_variadic_; }
 
   static bool ClassOf(const Type* t) noexcept { return t->IsFunction(); }
 
  private:
   const Type* ret_;
-  std::vector<const Type*> params_;
+  ParamAttr ret_attrs_;
+  std::vector<ParamInfo> params_;
   bool is_variadic_;
 };
 

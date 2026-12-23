@@ -50,11 +50,32 @@ const ArrayType* IRContext::GetArrayType(const Type* element,
 
 const FunctionType* IRContext::GetFunctionType(
     const Type* ret, std::vector<const Type*> params, bool is_variadic) {
-  FunctionTypeKey key{ret, params, is_variadic};
+  std::vector<FunctionType::ParamInfo> infos;
+  infos.reserve(params.size());
+  for (const Type* p : params) {
+    FunctionType::ParamInfo info;
+    info.type = p;
+    infos.push_back(info);
+  }
+  return GetFunctionType(ret, ParamAttr::kNone, std::move(infos),
+                         is_variadic);
+}
+
+const FunctionType* IRContext::GetFunctionType(
+    const Type* ret, ParamAttr ret_attrs,
+    std::vector<FunctionType::ParamInfo> params, bool is_variadic) {
+  FunctionTypeKey key;
+  key.ret = ret;
+  key.ret_attrs = ret_attrs;
+  key.variadic = is_variadic;
+  key.params.reserve(params.size());
+  for (const auto& p : params) {
+    key.params.push_back({p.type, p.attrs, p.pointee, p.align});
+  }
   auto& slot = function_types_[std::move(key)];
   if (!slot) {
     slot = std::make_unique<FunctionType>(ret, std::move(params),
-                                          is_variadic);
+                                          is_variadic, ret_attrs);
   }
   return slot.get();
 }

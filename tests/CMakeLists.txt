@@ -79,12 +79,31 @@ target_link_libraries(bcc_ir_test
     GTest::gtest_main
 )
 
+# ABI parameter attributes (signext/zeroext/byval/sret) interop tests:
+# IR-text assertions (always run) plus differential execution of
+# bcc-lowered callers linked against system-compiler callees. The
+# execution half needs an LLVM clang that can assemble bcc's IR text
+# (BCC_TEST_LLVM_CLANG) and a system C compiler; it skips without them,
+# per the ir.md §4 note on toolchain-dependent differential testing.
+add_executable(bcc_abi_test
+  unittest/ir/abi_param_attr_test.cc
+)
+
+target_link_libraries(bcc_abi_test
+  PRIVATE
+    bcc_parse
+    bcc_codegen
+    bcc_builtin_headers
+    GTest::gtest_main
+)
+
 include(GoogleTest)
 gtest_discover_tests(bcc_basic_test)
 gtest_discover_tests(bcc_lex_test)
 gtest_discover_tests(bcc_pp_test)
 gtest_discover_tests(bcc_as_test)
 gtest_discover_tests(bcc_ir_test)
+gtest_discover_tests(bcc_abi_test)
 
 add_executable(bcc_frontend_test
   unittest/frontend/builtin_headers_test.cc

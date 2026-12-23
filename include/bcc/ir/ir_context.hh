@@ -43,8 +43,16 @@ class IRContext {
   const IntegerType* GetIntType(unsigned bits) const noexcept;
 
   const ArrayType* GetArrayType(const Type* element, uint64_t num_elements);
+
+  /// Plain signature (no attributes) — the common case for non-ABI types.
   const FunctionType* GetFunctionType(const Type* ret,
                                       std::vector<const Type*> params,
+                                      bool is_variadic);
+
+  /// Full signature with ABI parameter/return attributes and coerced
+  /// parameter types. Parameter count may differ from the C count (§ type.hh).
+  const FunctionType* GetFunctionType(const Type* ret, ParamAttr ret_attrs,
+                                      std::vector<FunctionType::ParamInfo> params,
                                       bool is_variadic);
 
   /// Creates a new named struct with no body yet (fill via SetBody). The
@@ -90,11 +98,22 @@ class IRContext {
 
   struct FunctionTypeKey {
     const Type* ret;
-    std::vector<const Type*> params;
+    ParamAttr ret_attrs;
+    struct Param {
+      const Type* type;
+      ParamAttr attrs;
+      const Type* pointee;
+      uint64_t align;
+      bool operator<(const Param& o) const noexcept {
+        return std::tie(type, attrs, pointee, align) <
+               std::tie(o.type, o.attrs, o.pointee, o.align);
+      }
+    };
+    std::vector<Param> params;
     bool variadic;
     bool operator<(const FunctionTypeKey& o) const noexcept {
-      return std::tie(ret, params, variadic) <
-             std::tie(o.ret, o.params, o.variadic);
+      return std::tie(ret, ret_attrs, params, variadic) <
+             std::tie(o.ret, o.ret_attrs, o.params, o.variadic);
     }
   };
   std::map<FunctionTypeKey, std::unique_ptr<FunctionType>> function_types_;

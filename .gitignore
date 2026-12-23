@@ -1,3 +1,7 @@
 # Build directories
 build/
 build-debug/
+ignored
+
+# Editor settings
+.vscode/

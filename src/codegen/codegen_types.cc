@@ -78,26 +78,10 @@ const ir::Type* CodeGenTypes::Convert(QualType t) {
 }
 
 const ir::FunctionType* CodeGenTypes::ConvertFunctionType(QualType t) {
-  const Type* canon = t.GetCanonical().GetTypePtr();
-  const auto* ft = canon->As<FunctionType>();
-  assert(ft && "not a function type");
-
-  QualType ret = ft->GetReturnType();
-  const ir::Type* ir_ret =
-      ret->IsVoidType() ? ir_.GetVoidType() : Convert(ret);
-
-  std::vector<const ir::Type*> params;
-  bool variadic = false;
-  if (const auto* proto = canon->As<FunctionProtoType>()) {
-    params.reserve(proto->GetNumParams());
-    for (QualType p : proto->GetParamTypes()) params.push_back(Convert(p));
-    variadic = proto->IsVariadic();
-  } else {
-    // No-proto: lower as variadic with no fixed parameters, so calls with
-    // arbitrary arguments print as valid LLVM (`i32 (...)`).
-    variadic = true;
-  }
-  return ir_.GetFunctionType(ir_ret, std::move(params), variadic);
+  // The ABI layer (abi.cc) decides the signature: coerced aggregate
+  // parameters, byval/sret for MEMORY-class aggregates, and
+  // signext/zeroext on sub-register integers.
+  return ArrangeFunction(t).ir_type;
 }
 
 const CodeGenTypes::RecordInfo& CodeGenTypes::GetRecordInfo(

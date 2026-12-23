@@ -46,6 +46,38 @@ std::string FormatFPBits(double value) {
   return buf;
 }
 
+/// Return-attribute text (`signext` / `zeroext`), printed before the type.
+std::string RetAttrStr(ParamAttr attrs) {
+  if (HasAttr(attrs, ParamAttr::kSignExt)) return "signext ";
+  if (HasAttr(attrs, ParamAttr::kZeroExt)) return "zeroext ";
+  return "";
+}
+
+/// Parameter-attribute text, printed after the parameter type and before
+/// the value/name, e.g. ` byval(%struct.S) align 8` or ` signext`.
+/// \p pointee_str is the pointee type rendered by the caller (TypeStr is a
+/// private member of IRPrinter).
+std::string ParamAttrStr(const FunctionType::ParamInfo& p,
+                         const std::string& pointee_str) {
+  std::string s;
+  if (HasAttr(p.attrs, ParamAttr::kSignExt)) {
+    s += " signext";
+  } else if (HasAttr(p.attrs, ParamAttr::kZeroExt)) {
+    s += " zeroext";
+  }
+  if (HasAttr(p.attrs, ParamAttr::kByVal)) {
+    s += " byval(" + pointee_str + ")";
+  } else if (HasAttr(p.attrs, ParamAttr::kSRet)) {
+    s += " sret(" + pointee_str + ")";
+  }
+  if ((HasAttr(p.attrs, ParamAttr::kByVal) ||
+       HasAttr(p.attrs, ParamAttr::kSRet)) &&
+      p.align != 0) {
+    s += " align " + std::to_string(p.align);
+  }
+  return s;
+}
+
 }  // namespace
 
 void IRPrinter::Print(const Module& module) {
@@ -118,11 +150,15 @@ void IRPrinter::PrintFunctionDefinition(const Function& f) {
   NumberFunction(f);
 
   os_ << "define " << LinkageKeyword(f.GetLinkage())
+      << RetAttrStr(f.GetFunctionType()->GetReturnAttrs())
       << TypeStr(f.GetReturnType()) << " @" << f.GetName() << "(";
   for (unsigned i = 0; i < f.GetNumArgs(); ++i) {
     if (i) os_ << ", ";
     const Argument* arg = f.GetArg(i);
-    os_ << TypeStr(arg->GetType()) << " %" << names_[arg];
+    const auto& p = f.GetFunctionType()->GetParamInfos()[i];
+    os_ << TypeStr(arg->GetType())
+        << ParamAttrStr(p, p.pointee ? TypeStr(p.pointee) : "")
+        << " %" << names_[arg];
   }
   if (f.GetFunctionType()->IsVariadic()) {
     if (f.GetNumArgs()) os_ << ", ";
@@ -142,14 +178,16 @@ void IRPrinter::PrintFunctionDefinition(const Function& f) {
 
 void IRPrinter::PrintFunctionDeclaration(const Function& f) {
   const FunctionType* ft = f.GetFunctionType();
-  os_ << "declare " << TypeStr(ft->GetReturnType()) << " @" << f.GetName()
-      << "(";
-  for (size_t i = 0; i < ft->GetParams().size(); ++i) {
+  os_ << "declare " << RetAttrStr(ft->GetReturnAttrs())
+      << TypeStr(ft->GetReturnType()) << " @" << f.GetName() << "(";
+  for (unsigned i = 0; i < ft->GetNumParams(); ++i) {
+    const auto& p = ft->GetParamInfos()[i];
     if (i) os_ << ", ";
-    os_ << TypeStr(ft->GetParams()[i]);
+    os_ << TypeStr(p.type)
+        << ParamAttrStr(p, p.pointee ? TypeStr(p.pointee) : "");
   }
   if (ft->IsVariadic()) {
-    if (!ft->GetParams().empty()) os_ << ", ";
+    if (ft->GetNumParams()) os_ << ", ";
     os_ << "...";
   }
   os_ << ")\n";
@@ -252,12 +290,22 @@ void IRPrinter::PrintInstruction(const Instruction& inst) {
       const auto& c = *inst.As<CallInst>();
       const FunctionType* ft = c.GetFunctionType();
       // Variadic calls must spell out the full function type.
-      os_ << "call "
+      os_ << "call " << RetAttrStr(ft->GetReturnAttrs())
           << (ft->IsVariadic() ? TypeStr(ft) : TypeStr(ft->GetReturnType()))
           << " " << Ref(c.GetCallee()) << "(";
       for (unsigned i = 0; i < c.GetNumArgs(); ++i) {
         if (i) os_ << ", ";
-        os_ << TypedRef(c.GetArg(i));
+        // Fixed parameters carry their signature attributes at the call
+        // site too (LLVM applies byval's hidden copy from the call site):
+        // `call i32 @f(i8 signext %x, ptr byval(%struct.S) %p)`.
+        if (i < ft->GetNumParams()) {
+          const auto& p = ft->GetParamInfos()[i];
+          os_ << TypeStr(c.GetArg(i)->GetType())
+              << ParamAttrStr(p, p.pointee ? TypeStr(p.pointee) : "")
+              << " " << Ref(c.GetArg(i));
+        } else {
+          os_ << TypedRef(c.GetArg(i));
+        }
       }
       os_ << ")";
       return;
@@ -298,12 +346,12 @@ std::string IRPrinter::TypeStr(const Type* t) {
     case TypeKind::kFunction: {
       const auto* ft = t->As<FunctionType>();
       std::string s = TypeStr(ft->GetReturnType()) + " (";
-      for (size_t i = 0; i < ft->GetParams().size(); ++i) {
+      for (unsigned i = 0; i < ft->GetNumParams(); ++i) {
         if (i) s += ", ";
-        s += TypeStr(ft->GetParams()[i]);
+        s += TypeStr(ft->GetParamInfos()[i].type);
       }
       if (ft->IsVariadic()) {
-        if (!ft->GetParams().empty()) s += ", ";
+        if (ft->GetNumParams()) s += ", ";
         s += "...";
       }
       return s + ")";

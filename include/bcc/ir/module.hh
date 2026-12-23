@@ -93,7 +93,7 @@ class Module {
   /// \brief Finds a function by symbol name.
   ///
   /// \param name The name passed to CreateFunction, without '@'.
-  /// \return The first Function with that name, or null if none exists.
+  /// \return     The first Function with that name, or null if none exists.
   Function* GetFunction(std::string_view name) const noexcept {
     for (const auto& f : functions_) {
       if (f->GetName() == name) return f.get();

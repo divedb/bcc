@@ -155,6 +155,7 @@ target_compile_features(bcc_ir PUBLIC cxx_std_20)
 
 # AST -> IR lowering, modeled on clang/lib/CodeGen.
 add_library(bcc_codegen
+  codegen/abi.cc
   codegen/codegen_expr.cc
   codegen/codegen_function.cc
   codegen/codegen_module.cc

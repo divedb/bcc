@@ -133,30 +133,38 @@ IR 侧 `{T,T}` 聚合已够用,缺的是前端与运算展开。
 
 ### 8. 函数与参数属性框架(原"codegen 小问题",实测后升级)
 
-bcc 的 IR 没有任何属性系统。实测 clang 24 对同一程序发出的属性:
+bcc 的 IR 属性系统**已落地第一层**(2026-12):`FunctionType` 携带
+`ParamAttr`(`signext/zeroext/byval/sret`),定义/声明/调用点三处一致
+(`include/bcc/ir/type.hh`;codegen 分类器 `src/codegen/abi.cc`;互操作
+测试 `tests/unittest/ir/abi_param_attr_test.cc`,规范出处
+`docs/abi/README.md`)。仍缺:
 
 - `_Noreturn void die(void);` → `declare void @die() noreturn`
   (bcc:`declare void @die()`,属性丢失;且 call 后无 `unreachable`)
 - C11 `inline`:bcc 对 inline 函数照常 emit 外部定义(语义违规:
   仅 `inline` 不带 `extern/` static 的定义不应 emit;clang 实测:
   `twice` 只出 `declare`,无定义)
-- 小整型参数 ABI:clang 发 `i8 noundef zeroext`;bcc 无 zeroext/signext
-- 聚合按值:见 §9
+- 装饰/优化类属性:`noreturn、nounwind、noalias/restrict、align、
+  noundef`(clang 发 `i8 noundef signext`;bcc 目前只发 `i8 signext`,
+  不影响正确性)——需要函数级/调用级属性槽位,设计见
+  `docs/llvm_comparison/opt/infra/ir-extensions-roadmap.md` §3.3/§4.4
 
-需要:`AttributeList` 骨架(noreturn、nounwind、byval/sret、noalias/restrict、
-align、noundef、zeroext/signext),设计见
-`docs/llvm_comparison/opt/infra/ir-extensions-roadmap.md` §3.3/§4.4。
+### 9. struct 按值传参/返回(SysV ABI 分类)——已完成
 
-### 9. struct 按值传参/返回(SysV ABI 分类)
+按 x86-64 psABI §3.2.3 实现(分类器 `src/codegen/abi.cc`,字节级
+INTEGER/SSE eightbyte 分类):
 
-bcc 直接传/返回聚合 IR 值,IR 合法但不能和外部按值聚合 ABI 互调
-(`ir.md` §1.4 声明的偏差)。
-
-- **clang**:`define void @mk(ptr sret(%struct.Big) align 8 %0, ...)` /
-  `take(ptr byval(%struct.Big) align 8 %0)` —— SysV INTEGER/SSE 分类
-- **bcc 实测**:`define %struct.Big @mk(i64 %v)` 直接返回聚合
-- 修法依赖 §8 属性框架(`sret`/`byval`)+ codegen ABI 分类
-  (参考 Clang `CGCall.cpp`/`ABIInfo`);标量部分本就匹配 C ABI
+- ≤2 个 eightbyte 的聚合 → **coercion** 为标量片段
+  (`struct{int,int}` → `i64`;`{long,float}` → `i64, float`;
+  12 字节 → `i64, i32`)
+- >16 字节(MEMORY 类)→ 参数 `ptr byval(%S) align N`、返回
+  `ptr sret(%S) align N` 隐藏首参
+- 小整型 → `signext`/`zeroext`(含返回值)
+- 两片段聚合返回 → first-class coerce struct(`%struct.X.coerce`)
+- 已知限制:3/5/6/7 字节尾块(packed 结构)与变参 `...` 里的聚合
+  实参 → `err_codegen_cannot_compile` 诊断(不静默错降)
+- 互操作验证:与 gcc/clang-18/clang-24 编译的 callee 链接执行,
+  `tests/unittest/ir/abi_param_attr_test.cc` 9 个测试
 
 ### 10. `long double` → `double`
 

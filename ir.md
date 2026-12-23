@@ -78,12 +78,18 @@ plus placement* (which block, which alloca, which linkage).
 
 ### 1.4 What we deliberately do NOT copy
 
-- **SysV ABI classification** (`CGCall.cpp`, `ABIInfo`): we pass and return
-  small aggregates *directly* as IR struct values and larger ones too —
-  no INTEGER/SSE classification, no `byval`/`sret`. The IR stays valid
-  LLVM; the produced code just doesn't interoperate with externally
-  compiled functions that take/return structs by value. Scalars (the
-  overwhelming case) match the C ABI exactly.
+- **SysV ABI classification** (`CGCall.cpp`, `ABIInfo`) — *implemented
+  since 2026-12, see `src/codegen/abi.cc` and `docs/abi/README.md`.*
+  `FunctionType` carries `signext/zeroext/byval/sret` attributes;
+  aggregates of at most two eightbytes are coerced into scalar pieces
+  (`struct{int,int}` → `i64`), MEMORY-class aggregates go through
+  `byval`/`sret`, and sub-register integers carry `signext`/`zeroext`.
+  Interop with gcc/clang-compiled code is verified by execution in
+  `tests/unittest/ir/abi_param_attr_test.cc`. Deliberately NOT
+  implemented (diagnosed instead, `err_codegen_cannot_compile`):
+  aggregates in the variadic tail, and 3/5/6/7-byte trailing pieces of
+  packed shapes. Clang's per-`ABIInfo` target matrix is out of scope —
+  bcc targets x86-64 only.
 - C++/ObjC/OpenMP machinery, exceptions/cleanups (`CGCleanup`), atomics,
   complex numbers, debug info, TBAA/PGO/coverage metadata, builtins
   (`CGBuiltin.cpp`), inline `asm`, VLAs (Sema already rejects the uses that

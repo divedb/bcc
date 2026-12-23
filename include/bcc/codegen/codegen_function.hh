@@ -85,6 +85,9 @@ class CodeGenFunction {
   void EmitAggregateCopy(Address dest, Address src, QualType type);
 
   Address CreateTempAlloca(QualType type, std::string name);
+  /// Same, for an IR-chosen (ABI carrier) type rather than a C type.
+  Address CreateTempAllocaIR(const ir::Type* type, std::string name,
+                             uint64_t align);
 
  private:
   friend class StmtEmitter;
@@ -119,8 +122,19 @@ class CodeGenFunction {
   const ir::Value* EmitLogicalOp(const BinaryOperator* e);
   const ir::Value* EmitScalarConditional(const ConditionalOperator* e);
   const ir::Value* EmitIncDec(const UnaryOperator* e);
-  /// Emits the call itself; result is the raw call value (may be aggregate).
+  /// Emits the call itself; result is the raw call value (may be an ABI
+  /// carrier for aggregate returns; void returns yield nullptr).
   const ir::Value* EmitCallRaw(const CallExpr* e);
+  /// Emits an aggregate-returning call and returns the address holding
+  /// the C object (the sret slot, or a carrier temp the result was stored
+  /// into). The caller copies from it / reads it as the C type.
+  Address EmitCallAggResult(const CallExpr* e);
+  /// Shared call core: marshals every argument per the ABI arrangement.
+  /// For sret returns, \p sret_result receives the result slot.
+  const ir::Value* EmitCallCore(const CallExpr* e, Address* sret_result);
+  /// The address of an aggregate call argument: its own address when the
+  /// expression denotes an object, otherwise a filled temporary.
+  Address EmitAggregateArgAddress(const Expr* e, QualType type);
   void EmitAggInitList(const InitListExpr* e, Address dest);
   const ir::Value* EmitPointerAdd(const ir::Value* ptr, QualType ptr_type,
                                   const ir::Value* idx, QualType idx_type,

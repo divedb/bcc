@@ -8,6 +8,7 @@
 |---|---|
 | [`llvm_comparison/`](llvm_comparison/README.md) | LLVM 对照技术文档体系：`overview/` 总览与路线图、`opt/` 中端优化器设计文档、7 个后端 Phase 目录（机器 IR 层、指令选择、指令调度、寄存器分配、栈帧与调用约定、机器级优化、MC 层与发射） |
 | [`diag/`](diag/diagnostic_options.md) | 诊断系统选项设计 |
+| [`abi/`](abi/README.md) | bcc 需要遵循的 ABI 规范出处：x86-64 SysV psABI 各章节（分类/传参/返回值/变参）、LLVM LangRef 属性语义、实现参考与范围界定（均含已核对链接） |
 
 其他设计文档：仓库根目录的 [`ir.md`](../ir.md)（AST→IR lowering 与 IR 设计）、
 [`TODO.md`](../TODO.md)（IR 的 C 特性覆盖缺口清单）。
