@@ -118,13 +118,18 @@ void IRPrinter::PrintStructTypes(const Module& module) {
       printed = true;
       continue;
     }
-    os_ << "{";
+    os_ << (st->IsPacked() ? "<{" : "{");
     bool first = true;
     for (const Type* field : st->GetFields()) {
       os_ << (first ? " " : ", ") << TypeStr(field);
       first = false;
     }
-    os_ << (first ? "}" : " }") << "\n";
+    if (first) {
+      // Empty body: `<{}>` (packed) / `{}`.
+      os_ << (st->IsPacked() ? "{}>" : "}") << "\n";
+    } else {
+      os_ << " }" << (st->IsPacked() ? ">" : "") << "\n";
+    }
     printed = true;
   }
   if (printed) os_ << "\n";
@@ -391,14 +396,16 @@ std::string IRPrinter::ConstantStr(const Constant* c) {
              "\"";
     case ValueKind::kConstantAggregate: {
       const auto* agg = c->As<ConstantAggregate>();
-      bool is_struct = agg->GetType()->IsStruct();
-      std::string s = is_struct ? "{ " : "[ ";
+      const bool is_struct = agg->GetType()->IsStruct();
+      const bool is_packed =
+          is_struct && agg->GetType()->As<StructType>()->IsPacked();
+      std::string s = is_struct ? (is_packed ? "<{ " : "{ ") : "[ ";
       const auto& elems = agg->GetElements();
       for (size_t i = 0; i < elems.size(); ++i) {
         if (i) s += ", ";
         s += TypeStr(elems[i]->GetType()) + " " + ConstantStr(elems[i]);
       }
-      return s + (is_struct ? " }" : " ]");
+      return s + (is_struct ? (is_packed ? " }>" : " }") : " ]");
     }
     case ValueKind::kGlobalVariable:
     case ValueKind::kFunction:

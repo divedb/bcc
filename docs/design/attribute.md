@@ -1,12 +1,19 @@
 # `__attribute__` 支持设计
 
-> **状态**：阶段 0 已实施（2026-12-23）——词法关键字、`ParseGNUAttributes`
-> 六类语法位置挂点、共享注册表（`basic/gnu_attrs.hh`）与两个 warning
-> 诊断全部落地；验收：前端单测 166/166（含 13 个属性用例）、全部单测
+> **状态**：阶段 0 已实施(2026-12-23)——词法关键字、`ParseGNUAttributes`
+> 六类语法位置挂点、共享注册表(`basic/gnu_attrs.hh`)与两个 warning
+> 诊断全部落地;验收:前端单测 166/166(含 13 个属性用例)、全部单测
 > 套件绿、pp/lexer 回归与基线一致、sqlite3.c 属性相关错误清零
-> （`__has_attribute(fallthrough)` 守卫的 43 处使用全部通过解析，
-> 仅剩 2 个与属性无关的整型字面量 warning）。阶段 1（packed/aligned
-> 语义）待实施。
+> (`__has_attribute(fallthrough)` 守卫的 43 处使用全部通过解析,
+> 仅剩 2 个与属性无关的整型字面量 warning)。
+> **阶段 1 已实施(2026-12-23)**——packed/aligned 布局语义:tag 前后/
+> 尾随大括号三种位置与字段位置的属性消费、`GetRecordLayout` 的
+> FieldPacked/align_override 分支、IR packed 结构体(`<{}>`,字节精确)、
+> ABI 分类器"未对齐字段 → MEMORY"(`docs/abi/README.md` §5)、成员
+> 访问 align 诚实化、packed×位域拒绝;验收:12 个布局单测(sizeof
+> 推断)+ 3 个 ABI 用例(含与 gcc 互操作的 packed 5 字节结构差分
+> ——栈传参/sret 返回均正确)、全部套件 699 绿、sqlite 411 错误与
+> 基线一致(无回退)。阶段 2(noreturn/used 语义)待实施。
 > **依据**：clang 机制调研见
 > [`docs/frontend/clang-attribute-pipeline.md`](../frontend/clang-attribute-pipeline.md)
 > （本文所有"clang 如何做"的结论均有该文源码出处）；ABI 侧约束见
@@ -226,6 +233,16 @@ uint64_t field_align_bits = field_packed ? 8  // 1 字节
   `offset % natural_align(type) != 0 → 整体 MEMORY`（psABI
   "contains unaligned fields → MEMORY"，`docs/abi/README.md` §5）；
   byval/sret `align` 沿用 `layout.align`（packed 后自动正确）。
+- **IR packed 结构体**（实施时补充的必要环节）:`StructType` 增加
+  `IsPacked()`(printer 输出 `<{...}>`)——LLVM 自然布局无法表达低于
+  类型自然对齐的字段偏移,packed IR 结构体 + 既有的显式 `[N x i8]`
+  填充字段使字节偏移精确复现;成员访问的 load/store `align` 降为
+  1(字段自身 `aligned` 可救回),不再超claim。
+- **布局断言机制的已知限制**:`offsetof` 宏展开
+  `&(((T*)0)->member)` 依赖常量求值器的 LValue 路径(bcc 尚未实现,
+  即 sqlite 102 个"地址常量"错误同族),阶段 1 测试改用 sizeof 推断
+  (如 packed {char,int} 的 sizeof==5 唯一蕴含 x 在偏移 1)+ IR 文本
+  断言(`<{}>` 字节布局/GEP 索引)。
 
 ### 4.6 `__has_attribute` 契约
 

@@ -191,6 +191,8 @@ DIAG(warn_unknown_attribute_ignored, kWarning, "ignored-attributes",
      "unknown attribute '%0' ignored")
 DIAG(warn_attribute_ignored, kWarning, "ignored-attributes",
      "'%0' attribute ignored")
+DIAG(err_alignment_not_power_of_two, kError, "",
+     "requested alignment is not a power of 2")
 
 //===----------------------------------------------------------------------===//
 // Sema: declaration diagnostics

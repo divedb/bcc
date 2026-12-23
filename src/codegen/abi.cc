@@ -79,6 +79,44 @@ void MarkType(ASTContext& ast, QualType t, uint64_t offset,
   MarkScalar(ast, t, offset, bytes);
 }
 
+/// \brief psABI §3.2.3 "Classification": "If ... it contains unaligned
+///        fields, it has class MEMORY" — the packed-record rule
+///        (docs/abi/README.md §5). Recursively checks that every scalar
+///        sits at a multiple of its natural type alignment.
+bool HasUnalignedField(ASTContext& ast, QualType t, uint64_t offset) {
+  const Type* canon = t.GetCanonical().GetTypePtr();
+
+  if (const auto* rt = canon->As<RecordType>()) {
+    const RecordDecl* rd = rt->GetDecl();
+    if (!rd->IsCompleteDefinition()) return false;
+    const RecordLayout& layout = ast.GetRecordLayout(rd);
+    const auto& fields = rd->GetFields();
+    for (size_t i = 0; i < fields.size(); ++i) {
+      const FieldDecl* fd = fields[i];
+      // Bit-fields classify as INTEGER bits and are rejected in packed
+      // records before layout anyway (parser check).
+      if (fd->IsBitField()) continue;
+      if (HasUnalignedField(ast, fd->GetType(),
+                            offset + layout.field_offsets_bits[i] / 8)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  if (const auto* at = canon->As<ConstantArrayType>()) {
+    const QualType elem = at->GetElementType();
+    const uint64_t elem_size = ast.GetTypeSize(elem);
+    for (uint64_t i = 0; i < at->GetSize(); ++i) {
+      if (HasUnalignedField(ast, elem, offset + i * elem_size)) return true;
+    }
+    return false;
+  }
+
+  // Scalar/pointer leaf: its natural alignment must hold at this offset.
+  return offset % ast.GetTypeAlign(t) != 0;
+}
+
 /// \brief Builds the eightbyte pieces of a small (<= 16 bytes) aggregate.
 /// \return false if a piece is not expressible in the IR's integer/float
 ///         types (e.g. a 3-byte tail of a packed struct) — the caller
@@ -174,9 +212,11 @@ AbiArgInfo CodeGenTypes::ArrangeArg(QualType t, bool is_return) {
   }
 
   // Aggregates: MEMORY class beyond two eightbytes (§3.2.3 post-merger
-  // cleanup); otherwise coerced into scalar pieces.
+  // cleanup), or when the aggregate contains unaligned fields (packed
+  // records — §5, docs/abi/README.md). Otherwise coerced into scalar
+  // pieces.
   const uint64_t size = ast_.GetTypeSize(t);
-  if (size > 16) {
+  if (size > 16 || HasUnalignedField(ast_, t, 0)) {
     a.kind = is_return ? AbiKind::kSRet : AbiKind::kByVal;
     a.memory_type = Convert(t);
     a.align = ast_.GetTypeAlign(t);

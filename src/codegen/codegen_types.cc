@@ -126,9 +126,15 @@ const CodeGenTypes::RecordInfo& CodeGenTypes::GetRecordInfo(
 
   std::vector<const ir::Type*> ir_fields;
   uint64_t offset = 0;  // bytes covered so far
+  // A packed IR struct (`<{...}>`) lays fields out at consecutive byte
+  // offsets, so the explicit padding arrays below reproduce the AST
+  // RecordLayout byte-exactly. Needed whenever GNU packed puts a member
+  // below its natural alignment (record- or field-level).
+  bool ir_packed = record->IsPacked();
   for (size_t i = 0; i < fields.size(); ++i) {
     const FieldDecl* fd = fields[i];
     uint64_t bit_offset = layout.field_offsets_bits[i];
+    ir_packed = ir_packed || fd->IsPacked();
 
     if (fd->IsBitField()) {
       if (fd->GetBitWidth() == 0) continue;  // alignment-only
@@ -161,7 +167,8 @@ const CodeGenTypes::RecordInfo& CodeGenTypes::GetRecordInfo(
         ir_.GetArrayType(ir_.GetInt8Type(), layout.size - offset));
   }
 
-  info.type->SetBody(std::move(ir_fields), layout.size, layout.align);
+  info.type->SetBody(std::move(ir_fields), layout.size, layout.align,
+                     ir_packed);
   return info;
 }
 

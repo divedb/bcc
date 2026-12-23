@@ -107,7 +107,22 @@ std::vector<Parser::ParsedGnuAttr> Parser::ParseGNUAttributes() {
 
       if (TokIs(TokenKind::kLParen)) {
         attr.has_args = true;
-        SkipGNUAttributeArgs();
+        // `aligned(N)` carries a constant expression we must keep (phase 1:
+        // layout). Everything else is balanced-skipped.
+        const std::string_view canonical =
+            attr.name != nullptr ? attr.name->GetName() : std::string_view{};
+        const bool is_aligned = LookupGnuAttr(canonical) == GnuAttrKind::kAligned;
+        if (is_aligned) {
+          ConsumeToken();  // '('
+          ExprResult e = ParseConstantExpression();
+          if (e.IsUsable()) attr.align_arg = e.Get();
+          if (!TryConsumeToken(TokenKind::kRParen)) {
+            Diag(tok_, diag::err_expected_rparen);
+            SkipUntil({TokenKind::kRParen});
+          }
+        } else {
+          SkipGNUAttributeArgs();
+        }
       }
       attrs.push_back(attr);
     } while (TokIs(TokenKind::kComma));
@@ -150,10 +165,9 @@ void Parser::SkipGNUAttributeArgs() {
   }
 }
 
-void Parser::MaybeParseGNUAttributes() {
-  if (!IsGnuAttributeStart(tok_.GetKind())) return;
-
-  for (const ParsedGnuAttr& attr : ParseGNUAttributes()) {
+void Parser::ConsumeGnuAttrs(const std::vector<ParsedGnuAttr>& attrs,
+                             GnuLayoutAttrs* out) {
+  for (const ParsedGnuAttr& attr : attrs) {
     std::string_view name =
         attr.name != nullptr ? attr.name->GetName() : std::string_view{};
     switch (LookupGnuAttr(name)) {
@@ -161,15 +175,87 @@ void Parser::MaybeParseGNUAttributes() {
         Diag(attr.loc, diag::warn_unknown_attribute_ignored) << name;
         break;
       case GnuAttrKind::kPacked:
+        if (out != nullptr) {
+          out->packed = true;  // consumed: layout semantics (phase 1)
+        } else {
+          Diag(attr.loc, diag::warn_attribute_ignored) << name;
+        }
+        break;
       case GnuAttrKind::kAligned:
+        if (out != nullptr) {
+          if (std::optional<uint64_t> n = EvalGnuAlignArg(attr)) {
+            out->align = std::max(out->align, *n);
+          }
+        } else {
+          Diag(attr.loc, diag::warn_attribute_ignored) << name;
+        }
+        break;
       case GnuAttrKind::kNoReturn:
       case GnuAttrKind::kUsed:
       case GnuAttrKind::kUnused:
-        // Known, semantics pending (phase 1/2): warn honestly, compile on.
+        // Known, semantics pending (phase 2): warn honestly, compile on.
         Diag(attr.loc, diag::warn_attribute_ignored) << name;
         break;
       case GnuAttrKind::kIgnored:
         break;  // parse-and-drop is complete for these
+    }
+  }
+}
+
+void Parser::MaybeParseGNUAttributes() {
+  if (!IsGnuAttributeStart(tok_.GetKind())) return;
+  ConsumeGnuAttrs(ParseGNUAttributes(), nullptr);
+}
+
+Parser::GnuLayoutAttrs Parser::MaybeParseLayoutGNUAttributes() {
+  GnuLayoutAttrs out;
+  if (!IsGnuAttributeStart(tok_.GetKind())) return out;
+  ConsumeGnuAttrs(ParseGNUAttributes(), &out);
+  return out;
+}
+
+std::optional<uint64_t> Parser::EvalGnuAlignArg(const ParsedGnuAttr& attr) {
+  if (!attr.has_args) {
+    // `__attribute__((aligned))`: the largest useful alignment — GCC's
+    // __BIGGEST_ALIGNMENT__ is 16 on x86-64.
+    return 16;
+  }
+  if (attr.align_arg == nullptr) return std::nullopt;  // already diagnosed
+  std::optional<ICEValue> v = sema_.EvaluateICE(attr.align_arg);
+  if (!v) {
+    Diag(attr.loc, diag::err_expr_not_ice);
+    return std::nullopt;
+  }
+  const uint64_t n = v->is_unsigned || v->value > 0
+                         ? static_cast<uint64_t>(v->value)
+                         : 0u;
+  if (n == 0 || (n & (n - 1)) != 0) {
+    Diag(attr.loc, diag::err_alignment_not_power_of_two);
+    return std::nullopt;
+  }
+  return n;
+}
+
+void Parser::CheckGnuPackedBitFields(RecordDecl* record, SourceLocation loc) {
+  // GCC packs bit-fields across allocation-unit boundaries inside packed
+  // records — a layout rule bcc does not model. Refuse instead of
+  // mis-laying-out (docs/design/attribute.md phase 1 scope).
+  if (record == nullptr || !record->IsCompleteDefinition()) return;
+  bool any_packed = record->IsPacked();
+  if (!any_packed) {
+    for (const FieldDecl* fd : record->GetFields()) {
+      if (fd->IsPacked()) {
+        any_packed = true;
+        break;
+      }
+    }
+  }
+  if (!any_packed) return;
+  for (const FieldDecl* fd : record->GetFields()) {
+    if (fd->IsBitField()) {
+      Diag(loc, diag::err_codegen_cannot_compile)
+          << "packed record containing bit-fields";
+      return;
     }
   }
 }
@@ -398,6 +484,10 @@ void Parser::ParseDeclarationSpecifiers(DeclSpec& ds) {
 
 void Parser::ParseStructUnionSpecifier(DeclSpec& ds, SourceLocation kw_loc,
                                        bool is_union) {
+  // `struct __attribute__((packed)) S { ... }` — attributes between the
+  // keyword and the tag.
+  GnuLayoutAttrs attrs = MaybeParseLayoutGNUAttributes();
+
   const IdentifierInfo* name = nullptr;
   SourceLocation name_loc;
   if (TokIs(TokenKind::kIdentifier)) {
@@ -405,9 +495,9 @@ void Parser::ParseStructUnionSpecifier(DeclSpec& ds, SourceLocation kw_loc,
     name_loc = ConsumeToken();
   }
 
-  // GNU attributes on the tag (`struct S __attribute__((packed)) { ... }`)
-  // are consumed before deciding the tag use kind.
-  MaybeParseGNUAttributes();
+  // `struct S __attribute__((packed)) { ... }` — attributes after the tag,
+  // consumed before deciding the tag use kind.
+  attrs.Merge(MaybeParseLayoutGNUAttributes());
 
   Sema::TagUseKind use;
   if (TokIs(TokenKind::kLBrace)) {
@@ -428,12 +518,20 @@ void Parser::ParseStructUnionSpecifier(DeclSpec& ds, SourceLocation kw_loc,
   TagDecl* tag =
       sema_.ActOnTag(sema_.GetCurScope(), kind, use, kw_loc, name, name_loc);
 
+  // The tag-level packed/aligned attributes (phase 1 layout semantics,
+  // docs/design/attribute.md §4.5).
+  if (RecordDecl* record = tag->As<RecordDecl>()) {
+    if (attrs.packed) record->SetPacked();
+    if (attrs.align != 0) record->SetAlignOverride(attrs.align);
+  }
+
   if (TokIs(TokenKind::kLBrace)) {
     sema_.ActOnTagStartDefinition(tag);
     BalancedDelimiterTracker braces(*this, TokenKind::kLBrace);
     braces.ConsumeOpen();
     ParseStructDeclarationList(tag->As<RecordDecl>(), sema_.GetCurScope());
     braces.ConsumeClose();
+    CheckGnuPackedBitFields(tag->As<RecordDecl>(), kw_loc);
     sema_.ActOnTagFinishDefinition(tag, braces.GetCloseLocation());
   }
 
@@ -489,11 +587,12 @@ void Parser::ParseStructDeclarationList(RecordDecl* record,
 
     for (;;) {
       Declarator d(ds, DeclaratorContext::kMember);
+      GnuLayoutAttrs fattrs;
       if (!TokIs(TokenKind::kColon)) {
         ParseDeclarator(d);
         // GNU attributes after the member declarator
         // (`int x __attribute__((aligned(8)));`).
-        MaybeParseGNUAttributes();
+        fattrs = MaybeParseLayoutGNUAttributes();
       }
 
       Expr* bit_width = nullptr;
@@ -502,7 +601,17 @@ void Parser::ParseStructDeclarationList(RecordDecl* record,
         if (width.IsUsable()) bit_width = width.Get();
       }
 
-      sema_.ActOnField(member_scope, record, d, bit_width);
+      FieldDecl* field =
+          sema_.ActOnField(member_scope, record, d, bit_width);
+      if (field != nullptr) {
+        // Field-level packed/aligned (phase 1 layout semantics).
+        if (fattrs.packed) field->SetPacked();
+        if (fattrs.align != 0) field->SetAlignOverride(fattrs.align);
+        if ((fattrs.packed || record->IsPacked()) && field->IsBitField()) {
+          Diag(field->GetLocation(), diag::err_codegen_cannot_compile)
+              << "packed record containing bit-fields";
+        }
+      }
 
       if (!TryConsumeToken(TokenKind::kComma)) break;
     }
@@ -630,11 +739,34 @@ std::vector<Decl*> Parser::ParseDeclGroup(DeclSpec& ds,
                                           bool allow_function_def) {
   std::vector<Decl*> decls;
 
-  // GNU attributes may sit between the specifiers and the declarator
-  // (`int __attribute__((x)) f(void);`), or trail the declarator
-  // (`int f(void) __attribute__((x));`) — both are consumed here.
-  MaybeParseGNUAttributes();
+  // GNU attributes between the specifiers and the declarator. GCC applies
+  // attributes trailing a struct definition to the record
+  // (`struct S { ... } __attribute__((packed));`); at other mid positions
+  // they attach to the declaration itself (not implemented → warn).
+  if (IsGnuAttributeStart(tok_.GetKind())) {
+    TagDecl* tag = ds.GetTagDecl();
+    if (RecordDecl* rd = tag ? tag->As<RecordDecl>() : nullptr) {
+      GnuLayoutAttrs lattrs = MaybeParseLayoutGNUAttributes();
+      if (lattrs.packed) rd->SetPacked();
+      if (lattrs.align != 0) rd->SetAlignOverride(lattrs.align);
+      CheckGnuPackedBitFields(rd, rd->GetLocation());
+    } else {
+      MaybeParseGNUAttributes();
+    }
+    if (TokIs(TokenKind::kSemi)) {
+      // `struct S { ... } __attribute__((packed));` — a specifier-only
+      // declaration; the record consumed the attributes above.
+      SourceLocation semi_loc = ConsumeToken();
+      if (decl_end) *decl_end = semi_loc;
+      DeclResult r =
+          sema_.ActOnEmptyDeclaration(sema_.GetCurScope(), ds, semi_loc);
+      if (r.IsUsable()) decls.push_back(r.Get());
+      return decls;
+    }
+  }
 
+  // GNU attributes after the declarator (`int f(void) __attribute__((x));`)
+  // attach to the declaration — parsed and ignored.
   Declarator d(ds, context);
   ParseDeclarator(d);
   MaybeParseGNUAttributes();

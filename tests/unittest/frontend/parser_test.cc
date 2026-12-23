@@ -266,7 +266,6 @@ TEST_F(ParserTest, ExcessInitializerWarning) {
 //===----------------------------------------------------------------------===//
 // GNU __attribute__ (phase 0: parse-and-ignore; docs/design/attribute.md)
 //===----------------------------------------------------------------------===//
-
 TEST_F(ParserTest, GnuAttributePostfixOnFunctionDecl) {
   Parse("int f(void) __attribute__((noreturn));");
   EXPECT_EQ(NumErrors(), 0u);
@@ -364,6 +363,104 @@ TEST_F(ParserTest, GnuAttributeMalformedRecovers) {
   Parse("int f(void) __attribute__((noreturn; int g;");
   EXPECT_GE(NumErrors(), 1u);
   EXPECT_EQ(TypeOf("g"), "int");
+}
+
+//===----------------------------------------------------------------------===//
+// GNU __attribute__ phase 1: packed/aligned layout semantics.
+// Layout assertions via _Static_assert(sizeof/offsetof) — these only pass
+// when GetRecordLayout honors the attributes (docs/design/attribute.md §5).
+//===----------------------------------------------------------------------===//
+
+TEST_F(ParserTest, GnuPackedLayout) {
+  // Unpacked {char, int} is 8 (x at 4 + tail padding); packed is 5 —
+  // which uniquely implies x sits at offset 1.
+  Parse("struct __attribute__((packed)) P { char c; int x; };"
+        "_Static_assert(sizeof(struct P) == 5, \"packed size\");");
+  EXPECT_EQ(NumErrors(), 0u);
+  EXPECT_EQ(NumWarnings(), 0u);
+}
+
+TEST_F(ParserTest, GnuPackedTagPositions) {
+  // Both spellings and both tag positions: between keyword and tag;
+  // trailing the closing brace as a specifier-only declaration.
+  Parse("struct __attribute__((__packed__)) A { char c; int x; };"
+        "struct B { char c; int x; } __attribute__((packed));"
+        "_Static_assert(sizeof(struct A) == 5, \"A\");"
+        "_Static_assert(sizeof(struct B) == 5, \"B\");");
+  EXPECT_EQ(NumErrors(), 0u);
+  EXPECT_EQ(NumWarnings(), 0u);
+}
+
+TEST_F(ParserTest, GnuPackedTailAndUnion) {
+  Parse("struct __attribute__((packed)) S { char c; int x; char t; };"
+        "_Static_assert(sizeof(struct S) == 6, \"no tail padding\");"
+        "union __attribute__((packed)) U { int i; char c; };"
+        "_Static_assert(sizeof(union U) == 4, \"union\");");
+  EXPECT_EQ(NumErrors(), 0u);
+}
+
+TEST_F(ParserTest, GnuPackedNestedRecordMisaligns) {
+  // A packed inner record has alignment 1, so `in` sits at offset 1 and
+  // Out stays 5 bytes (with In's natural 4-align it would be 8).
+  Parse("struct __attribute__((packed)) In { int x; };"
+        "struct Out { char c; struct In in; };"
+        "_Static_assert(sizeof(struct Out) == 5, \"nested\");");
+  EXPECT_EQ(NumErrors(), 0u);
+}
+
+TEST_F(ParserTest, GnuAlignedFieldLayout) {
+  // x aligned(8) → x at 8, size 12 rounds to 16 (natural would be 8).
+  Parse("struct S { char c; int x __attribute__((aligned(8))); };"
+        "_Static_assert(sizeof(struct S) == 16, \"size rounds to align\");");
+  EXPECT_EQ(NumErrors(), 0u);
+}
+
+TEST_F(ParserTest, GnuAlignedRecordLayout) {
+  Parse("struct __attribute__((aligned(16))) S { char c; };"
+        "_Static_assert(sizeof(struct S) == 16, \"record aligned\");");
+  EXPECT_EQ(NumErrors(), 0u);
+}
+
+TEST_F(ParserTest, GnuPackedAlignedInteraction) {
+  // aligned raises inside packed (Clang: PackedFieldAlign = max(1, N)):
+  // x at 4 → 8 bytes (x at 1 would give 5).
+  Parse("struct __attribute__((packed)) S {"
+        "  char c; int x __attribute__((aligned(4)));"
+        "};"
+        "_Static_assert(sizeof(struct S) == 8, \"size\");");
+  EXPECT_EQ(NumErrors(), 0u);
+}
+
+TEST_F(ParserTest, GnuAlignedWithoutArgument) {
+  // `__attribute__((aligned))` = __BIGGEST_ALIGNMENT__ = 16 on x86-64:
+  // x at 16 → 20 rounds to 32.
+  Parse("struct S { char c; int x __attribute__((aligned)); };"
+        "_Static_assert(sizeof(struct S) == 32, \"default 16\");");
+  EXPECT_EQ(NumErrors(), 0u);
+}
+
+TEST_F(ParserTest, GnuAlignedNonPowerOfTwoRejected) {
+  Parse("struct S { char c; int x __attribute__((aligned(3))); };");
+  EXPECT_TRUE(HasDiag(diag::err_alignment_not_power_of_two));
+  EXPECT_GE(NumErrors(), 1u);
+}
+
+TEST_F(ParserTest, GnuPackedBitFieldRejected) {
+  Parse("struct __attribute__((packed)) S { int x : 3; };");
+  EXPECT_TRUE(HasDiag(diag::err_codegen_cannot_compile));
+  EXPECT_GE(NumErrors(), 1u);
+}
+
+TEST_F(ParserTest, GnuPackedBitFieldTrailingPositionRejected) {
+  Parse("struct S { int x : 3; } __attribute__((packed));");
+  EXPECT_TRUE(HasDiag(diag::err_codegen_cannot_compile));
+}
+
+TEST_F(ParserTest, GnuPackedOnVariablesStillWarns) {
+  // Not a layout position: packed on a declaration is not implemented.
+  Parse("__attribute__((packed)) int x;");
+  EXPECT_EQ(NumErrors(), 0u);
+  EXPECT_TRUE(HasDiag(diag::warn_attribute_ignored));
 }
 
 }  // namespace

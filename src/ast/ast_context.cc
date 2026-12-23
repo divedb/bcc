@@ -490,7 +490,16 @@ const RecordLayout& ASTContext::GetRecordLayout(
 
     // Flexible array member: aligns the struct but occupies no space.
     bool flexible = ft.GetCanonical().GetTypePtr()->As<IncompleteArrayType>();
-    field_align_bits = GetTypeAlign(ft) * 8;
+
+    // GNU packed/aligned (docs/design/attribute.md phase 1): packed drops
+    // the member to byte alignment; the member's own aligned raises it —
+    // even inside a packed record (Clang: PackedFieldAlign = max(1, N)).
+    bool field_packed = record->IsPacked() || field->IsPacked();
+    uint64_t eff_align = field_packed ? 1 : GetTypeAlign(ft);
+    if (field->GetAlignOverride() > 0) {
+      eff_align = std::max(eff_align, field->GetAlignOverride());
+    }
+    field_align_bits = eff_align * 8;
     field_bits = flexible ? 0 : GetTypeSize(ft) * 8;
 
     if (record->IsUnion()) {
@@ -505,6 +514,13 @@ const RecordLayout& ASTContext::GetRecordLayout(
   }
 
   uint64_t total = record->IsUnion() ? max_bits : bits;
+  // Record-level aligned raises the record's alignment (and with it the
+  // size rounding); packed lowers the alignment only implicitly — every
+  // member is placed at alignment 1, so the max stays 1 unless some
+  // member carries its own aligned.
+  if (record->GetAlignOverride() > 0) {
+    layout.align = std::max(layout.align, record->GetAlignOverride());
+  }
   layout.size = RoundUp(total, layout.align * 8) / 8;
   // An empty struct still has size 0 in C (GNU) — Clang gives it size 0 too.
 

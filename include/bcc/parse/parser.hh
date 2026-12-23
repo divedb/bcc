@@ -1,7 +1,10 @@
 #pragma once
 
+#include <algorithm>
+#include <cstdint>
 #include <initializer_list>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #include "bcc/basic/diagnostic.hh"
@@ -144,13 +147,29 @@ class Parser {
     const IdentifierInfo* name = nullptr;
     SourceLocation loc;
     bool has_args = false;
+    /// For `aligned(N)`: the parsed constant expression (N); null if the
+    /// argument failed to parse. Evaluated at the consuming position.
+    Expr* align_arg = nullptr;
+  };
+
+  /// \brief Layout-affecting GNU attributes collected at a record/field
+  ///        grammar position (phase 1: packed / aligned semantics).
+  struct GnuLayoutAttrs {
+    bool packed = false;
+    uint64_t align = 0;  ///< bytes, power of two; 0 = none
+
+    void Merge(const GnuLayoutAttrs& o) {
+      packed |= o.packed;
+      align = std::max(align, o.align);
+    }
   };
 
   /// \brief Parses zero or more consecutive `__attribute__((...))`
   ///        specifiers. Grammar per GCC/Clang: double parens, comma-
   ///        separated attribute list, leading commas and empty lists
   ///        allowed, `__name__` spellings. Argument regions are balanced-
-  ///        skipped, not interpreted (phase 0).
+  ///        skipped, not interpreted — except `aligned(N)`, whose constant
+  ///        expression is parsed into ParsedGnuAttr::align_arg.
   std::vector<ParsedGnuAttr> ParseGNUAttributes();
 
   /// \brief Skips a balanced `(...)` argument region; tok_ must be '('.
@@ -160,8 +179,32 @@ class Parser {
   ///        attribute specifier, parses all consecutive ones, diagnoses
   ///        each name via the shared registry (unknown / semantics-pending
   ///        → warning; recognized-and-complete → silent) and drops them.
-  ///        Never blocks compilation.
+  ///        Never blocks compilation. At non-layout positions packed and
+  ///        aligned are not implemented and warn honestly.
   void MaybeParseGNUAttributes();
+
+  /// \brief Layout-position variant (tag definition / field / specifier-
+  ///        trailing): packed and aligned are *consumed* into the result
+  ///        (phase 1 semantics; no warning), everything else diagnosed as
+  ///        in MaybeParseGNUAttributes. `aligned` arguments are validated
+  ///        (ICE, power of two) and diagnosed on failure.
+  GnuLayoutAttrs MaybeParseLayoutGNUAttributes();
+
+  /// \brief Evaluates an `aligned` attribute's argument: the parsed ICE,
+  ///        or 16 (GCC's __BIGGEST_ALIGNMENT__ on x86-64) when there is
+  ///        no argument. Diagnoses and returns nullopt on a bad argument.
+  std::optional<uint64_t> EvalGnuAlignArg(const ParsedGnuAttr& attr);
+
+  /// \brief Diagnoses and drops a parsed attribute list. When \p out is
+  ///        non-null (layout position) packed/aligned are extracted into
+  ///        it instead of warned about.
+  void ConsumeGnuAttrs(const std::vector<ParsedGnuAttr>& attrs,
+                       GnuLayoutAttrs* out);
+
+  /// \brief Rejects packed records containing bit-fields: GCC packs them
+  ///        across allocation units, a layout rule bcc does not model —
+  ///        err instead of silently mis-laying-out.
+  void CheckGnuPackedBitFields(RecordDecl* record, SourceLocation loc);
 
   void ParseDeclarator(Declarator& d);
   void ParseDirectDeclarator(Declarator& d);

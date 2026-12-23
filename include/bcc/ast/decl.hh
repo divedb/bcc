@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <string_view>
 #include <vector>
@@ -250,6 +251,19 @@ class FieldDecl final : public ValueDecl {
   unsigned GetBitWidth() const noexcept { return bitwidth_; }
   const Expr* GetBitWidthExpr() const noexcept { return bitwidth_expr_; }
 
+  /// \brief GNU `__attribute__((packed))` on this field: layout treats its
+  ///        alignment as 1 (raised by the field's own aligned attribute).
+  ///        See docs/design/attribute.md phase 1.
+  bool IsPacked() const noexcept { return packed_; }
+  void SetPacked() noexcept { packed_ = true; }
+  /// \brief GNU `__attribute__((aligned(N)))` on this field, in bytes
+  ///        (0 = none). Raises the field's alignment (even inside a packed
+  ///        record, like Clang's PackedFieldAlign = max(1, N)).
+  uint64_t GetAlignOverride() const noexcept { return align_override_; }
+  void SetAlignOverride(uint64_t a) noexcept {
+    align_override_ = std::max(align_override_, a);
+  }
+
   static bool ClassOf(const Decl* d) noexcept {
     return d->GetKind() == DeclKind::kField;
   }
@@ -257,6 +271,8 @@ class FieldDecl final : public ValueDecl {
  private:
   const Expr* bitwidth_expr_;
   unsigned bitwidth_;
+  bool packed_ = false;
+  uint64_t align_override_ = 0;
 };
 
 enum class TagKind : uint8_t { kStruct, kUnion, kEnum };
@@ -291,6 +307,19 @@ class RecordDecl final : public TagDecl {
 
   bool IsUnion() const noexcept { return GetTagKind() == TagKind::kUnion; }
 
+  /// \brief GNU `__attribute__((packed))` on the record: every member is
+  ///        laid out with alignment 1 (unless it carries its own aligned
+  ///        attribute). See docs/design/attribute.md phase 1 /
+  ///        docs/abi/README.md §5.
+  bool IsPacked() const noexcept { return packed_; }
+  void SetPacked() noexcept { packed_ = true; }
+  /// \brief GNU `__attribute__((aligned(N)))` on the record, in bytes
+  ///        (0 = none). Raises the record's alignment and size rounding.
+  uint64_t GetAlignOverride() const noexcept { return align_override_; }
+  void SetAlignOverride(uint64_t a) noexcept {
+    align_override_ = std::max(align_override_, a);
+  }
+
   const std::vector<FieldDecl*>& GetFields() const noexcept { return fields_; }
   void AddField(FieldDecl* f) { fields_.push_back(f); }
 
@@ -312,6 +341,8 @@ class RecordDecl final : public TagDecl {
  private:
   std::vector<FieldDecl*> fields_;
   bool has_flexible_array_ = false;
+  bool packed_ = false;
+  uint64_t align_override_ = 0;
 };
 
 class EnumConstantDecl final : public ValueDecl {

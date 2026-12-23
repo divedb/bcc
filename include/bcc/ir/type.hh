@@ -106,12 +106,19 @@ class StructType final : public Type {
   uint64_t GetSize() const noexcept { return size_; }
   uint64_t GetAlign() const noexcept { return align_; }
 
+  /// \brief A packed struct (`<{...}>`): fields sit at consecutive byte
+  ///        offsets, so explicit `[N x i8]` padding fields reproduce the
+  ///        AST RecordLayout byte-exactly — required for GNU packed
+  ///        records, whose members can sit below their natural alignment.
+  bool IsPacked() const noexcept { return is_packed_; }
+
   /// Fills in the body of a struct created opaque (forward-declared record).
   void SetBody(std::vector<const Type*> fields, uint64_t size,
-               uint64_t align) {
+               uint64_t align, bool is_packed = false) {
     fields_ = std::move(fields);
     size_ = size;
     align_ = align;
+    is_packed_ = is_packed;
     is_opaque_ = false;
   }
   bool IsOpaque() const noexcept { return is_opaque_; }
@@ -124,6 +131,7 @@ class StructType final : public Type {
   std::vector<const Type*> fields_;
   uint64_t size_;
   uint64_t align_;
+  bool is_packed_ = false;
   bool is_opaque_ = false;
 };
 

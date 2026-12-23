@@ -165,6 +165,15 @@ LValue CodeGenFunction::EmitMemberExprLValue(const MemberExpr* e) {
       std::string(field->GetName()));
   QualType ft = e->GetType();
   uint64_t align = ft->IsCompleteType() ? Ast().GetTypeAlign(ft) : 1;
+  // GNU packed (phase 1): the member may sit below its type's natural
+  // alignment, so the load/store alignment hint must not overclaim —
+  // Clang emits align 1 for packed members. The member's own aligned
+  // attribute raises it back.
+  if (rd->IsPacked() || field->IsPacked()) {
+    align = std::max<uint64_t>(1, field->GetAlignOverride());
+  } else if (field->GetAlignOverride() > align) {
+    align = field->GetAlignOverride();
+  }
   return LValue::MakeAddr(Address(addr, align), ft);
 }
 

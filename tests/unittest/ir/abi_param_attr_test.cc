@@ -534,5 +534,80 @@ int main(void) {
       << last_ir_;
 }
 
+TEST_F(AbiParamAttrTest, PackedStructLayoutInIR) {
+  // Byte-exact IR evidence (always runs, no interop tools needed): the
+  // packed record prints as <{ i8, i32 }> — consecutive field offsets, so
+  // GEP index 1 addresses byte offset 1 — and the argument is byval
+  // (MEMORY class per docs/abi/README.md §5).
+  std::string ir = EmitIRText(R"SRC(
+struct __attribute__((packed)) Packet { unsigned char tag; unsigned value; };
+unsigned read_value(struct Packet p) { return p.value; }
+)SRC");
+  EXPECT_NE(ir.find("%struct.Packet = type <{ i8, i32 }>"), std::string::npos)
+      << last_ir_;
+  EXPECT_NE(ir.find("byval"), std::string::npos) << last_ir_;
+  // The unaligned int member is loaded with an honest align 1 (packed:
+  // its offset does not guarantee natural alignment).
+  EXPECT_NE(ir.find("load i32, ptr %value, align 1"), std::string::npos)
+      << last_ir_;
+}
+
+TEST_F(AbiParamAttrTest, PackedStructArgMatchesSystemCompiler) {
+  BCC_REQUIRE_INTEROP_TOOLS();
+
+  // docs/abi/README.md §5: a packed 5-byte aggregate puts the int at
+  // offset 1 — an unaligned field — so the psABI gives the whole object
+  // class MEMORY and it travels on the stack. The bcc-lowered caller must
+  // place the copy exactly where a gcc-compiled callee reads it (before
+  // phase 1 the classifier coerced it into a register piece and the
+  // callee read garbage).
+  const char* callee = R"SRC(
+struct __attribute__((packed)) Packet { unsigned char tag; unsigned value; };
+unsigned read_value(struct Packet p) { return p.value; }
+)SRC";
+  const char* caller = R"SRC(
+struct __attribute__((packed)) Packet { unsigned char tag; unsigned value; };
+unsigned read_value(struct Packet);
+int main(void) {
+  struct Packet p;
+  p.tag = 1;
+  p.value = 42;
+  return read_value(p) == 42 ? 0 : 1;
+}
+)SRC";
+
+  EXPECT_EQ(RunInterop(caller, callee), 0)
+      << "packed 5-byte struct must be passed as a MEMORY (stack) argument.\n"
+      << last_ir_;
+}
+
+TEST_F(AbiParamAttrTest, PackedStructReturnMatchesSystemCompiler) {
+  BCC_REQUIRE_INTEROP_TOOLS();
+
+  // Same rule on the return side: MEMORY class → hidden sret pointer,
+  // not a register piece.
+  const char* callee = R"SRC(
+struct __attribute__((packed)) Packet { unsigned char tag; unsigned value; };
+struct Packet make_packet(unsigned char tag, unsigned value) {
+  struct Packet p;
+  p.tag = tag;
+  p.value = value;
+  return p;
+}
+)SRC";
+  const char* caller = R"SRC(
+struct __attribute__((packed)) Packet { unsigned char tag; unsigned value; };
+struct Packet make_packet(unsigned char, unsigned);
+int main(void) {
+  struct Packet p = make_packet(1, 42);
+  return (p.tag == 1 && p.value == 42) ? 0 : 1;
+}
+)SRC";
+
+  EXPECT_EQ(RunInterop(caller, callee), 0)
+      << "packed 5-byte struct return must go through sret.\n"
+      << last_ir_;
+}
+
 }  // namespace
 }  // namespace bcc
