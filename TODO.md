@@ -129,6 +129,24 @@ codegen 层同样降不下来(`src/codegen/constant_emitter.cc:338`):
   `@v = global ptr inttoptr (i64 4096 to ptr)`
 - 需要:constant GEP / inttoptr / ptrtoint(可顺带 bitcast)常量节点;
   Sema 常量求值(`sema_init.cc` 已识别"地址±整数常量"形态)与 codegen 两层打通
+- **2026-12-23 实测补充(属性阶段 1 布局测试触发)**:Sema 侧缺口比
+  codegen 层更靠前也更宽——常量求值器只折叠**直接对象地址**
+  (`&x`、数组退化 `a`),一切带成员访问或元素下标的 LValue 路径
+  全部判非常量:
+  - `&(((T*)0)->m)` —— offsetof 定义式;`_Static_assert(offsetof(...))`
+    报 `err_static_assert_expression_is_not_constant`(**ICE 维度**,
+    不止初始化器)。sqlite3.c 远端基线普查中 102 个
+    "initializer element is not a compile-time constant" 的最大来源
+    (`&sqlite3UpperToLower[256-OP_Ne]` 同族)
+  - `&g.m`(具名对象的成员路径)、`&arr[2]`(常量下标)——同样
+    `err_init_element_not_constant`
+  - **特征测试已钉死**:`tests/unittest/frontend/sema_test.cc` 的
+    `OffsetofStyleAddressConstantsNotYetFoldable`(含可折叠对照例;
+    断言即当前失败诊断,LValue 路径落地后翻转断言即为验收)
+  - 需要:APValue LValue(base 符号 + 字节偏移)求值路径——
+    `&(((T*)0)->m)` 即"LValue(空基址, 偏移=成员 offset)转整数"的
+    特例,与 `&arr[3]`/`&s.f` 同一机制;`docs/design/attribute.md`
+    §4.5 的布局断言测试当前被迫用 sizeof 推断绕开此缺口
 - 连带问题:union 固定降成 `{[size x i8]}`,含指针成员的常量初始化
   (`union u = { .p = &x };`)序列化不了 relocation(`constant_emitter.cc`
   头部注释已列)。修法:union 存储类型按初始化器选成员类型(参考 Clang
