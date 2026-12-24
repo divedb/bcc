@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "bcc/ir/basic_block.hh"
+#include "bcc/ir/folder.hh"
 #include "bcc/ir/instruction.hh"
 #include "bcc/ir/ir_context.hh"
 
@@ -97,6 +98,47 @@ class IRBuilder {
                        const Type* dest_type, std::string name = "") {
     return Append(std::make_unique<CastInst>(opcode, dest_type, value),
                   std::move(name));
+  }
+
+  /// \brief Folding variants (LLVM's IRBuilder<ConstantFolder>): consult
+  ///        the constant folder first and return the interned constant
+  ///        when both operands fold (docs/llvm_comparison/opt/simplify/
+  ///        constant-folding.md). The return type widens to const Value*
+  ///        because a folded result is a Constant, not an Instruction —
+  ///        codegen receives values; direct IR construction (tests,
+  ///        passes) keeps the non-folding Create* forms above so an
+  ///        instruction really gets built.
+  const Value* CreateFoldedBinOp(Opcode opcode, const Value* lhs,
+                                 const Value* rhs, std::string name = "") {
+    if (const Constant* folded = FoldBinOp(opcode, lhs, rhs, ctx_)) {
+      return folded;
+    }
+    return CreateBinOp(opcode, lhs, rhs, std::move(name));
+  }
+
+  const Value* CreateFoldedICmp(CmpPredicate pred, const Value* lhs,
+                                const Value* rhs, std::string name = "") {
+    if (const Constant* folded = FoldICmp(pred, lhs, rhs, ctx_)) {
+      return folded;
+    }
+    return CreateICmp(pred, lhs, rhs, std::move(name));
+  }
+
+  const Value* CreateFoldedFCmp(CmpPredicate pred, const Value* lhs,
+                                const Value* rhs, std::string name = "") {
+    if (const Constant* folded = FoldFCmp(pred, lhs, rhs, ctx_)) {
+      return folded;
+    }
+    return CreateFCmp(pred, lhs, rhs, std::move(name));
+  }
+
+  const Value* CreateFoldedCast(Opcode opcode, const Value* value,
+                                const Type* dest_type,
+                                std::string name = "") {
+    if (const Constant* folded = FoldCast(opcode, value, dest_type, ctx_)) {
+      return folded;
+    }
+    return CreateCast(opcode, value, dest_type, std::move(name));
   }
 
   //===--------------------------------------------------------------------===//

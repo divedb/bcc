@@ -191,22 +191,22 @@ const ir::Value* CodeGenFunction::EmitLoadOfLValue(LValue lv) {
     if (bf.is_signed) {
       unsigned up = bf.storage_size - bf.offset - bf.width;
       if (up != 0) {
-        v = builder_.CreateBinOp(ir::Opcode::kShl, v,
+        v = builder_.CreateFoldedBinOp(ir::Opcode::kShl, v,
                                  Ir().GetInt(storage_ty, up), "bf.shl");
       }
-      v = builder_.CreateBinOp(ir::Opcode::kAShr, v,
+      v = builder_.CreateFoldedBinOp(ir::Opcode::kAShr, v,
                                Ir().GetInt(storage_ty, bf.storage_size -
                                                             bf.width),
                                "bf.ashr");
     } else {
       if (bf.offset != 0) {
-        v = builder_.CreateBinOp(ir::Opcode::kLShr, v,
+        v = builder_.CreateFoldedBinOp(ir::Opcode::kLShr, v,
                                  Ir().GetInt(storage_ty, bf.offset),
                                  "bf.lshr");
       }
       if (bf.width < bf.storage_size) {
         uint64_t mask = (uint64_t{1} << bf.width) - 1;
-        v = builder_.CreateBinOp(ir::Opcode::kAnd, v,
+        v = builder_.CreateFoldedBinOp(ir::Opcode::kAnd, v,
                                  Ir().GetInt(storage_ty, mask), "bf.clear");
       }
     }
@@ -229,29 +229,29 @@ const ir::Value* CodeGenFunction::EmitStoreOfScalar(const ir::Value* value,
   uint64_t mask = bf.width >= 64 ? ~uint64_t{0}
                                  : (uint64_t{1} << bf.width) - 1;
 
-  const ir::Value* masked = builder_.CreateBinOp(
+  const ir::Value* masked = builder_.CreateFoldedBinOp(
       ir::Opcode::kAnd, value, Ir().GetInt(storage_ty, mask), "bf.value");
   const ir::Value* shifted = masked;
   if (bf.offset != 0) {
-    shifted = builder_.CreateBinOp(ir::Opcode::kShl, masked,
+    shifted = builder_.CreateFoldedBinOp(ir::Opcode::kShl, masked,
                                    Ir().GetInt(storage_ty, bf.offset),
                                    "bf.shifted");
   }
   const ir::Value* old = builder_.CreateLoad(storage_ty, lv.GetPointer(),
                                              lv.GetAlign(), "bf.load");
-  const ir::Value* cleared = builder_.CreateBinOp(
+  const ir::Value* cleared = builder_.CreateFoldedBinOp(
       ir::Opcode::kAnd, old, Ir().GetInt(storage_ty, ~(mask << bf.offset)),
       "bf.cleared");
-  const ir::Value* merged = builder_.CreateBinOp(ir::Opcode::kOr, cleared,
+  const ir::Value* merged = builder_.CreateFoldedBinOp(ir::Opcode::kOr, cleared,
                                                  shifted, "bf.set");
   builder_.CreateStore(merged, lv.GetPointer(), lv.GetAlign());
 
   // The value of the assignment is the field's value after truncation.
   if (bf.is_signed) {
     unsigned amt = bf.storage_size - bf.width;
-    const ir::Value* r = builder_.CreateBinOp(
+    const ir::Value* r = builder_.CreateFoldedBinOp(
         ir::Opcode::kShl, masked, Ir().GetInt(storage_ty, amt), "bf.sext.l");
-    return builder_.CreateBinOp(ir::Opcode::kAShr, r,
+    return builder_.CreateFoldedBinOp(ir::Opcode::kAShr, r,
                                 Ir().GetInt(storage_ty, amt), "bf.sext");
   }
   return masked;
@@ -261,17 +261,17 @@ const ir::Value* CodeGenFunction::EmitScalarToBool(const ir::Value* v,
                                                    QualType type) {
   const Type* canon = type.GetCanonical().GetTypePtr();
   if (canon->IsPointerType()) {
-    return builder_.CreateICmp(ir::CmpPredicate::kNE, v, Ir().GetNullPtr(),
+    return builder_.CreateFoldedICmp(ir::CmpPredicate::kNE, v, Ir().GetNullPtr(),
                                "tobool");
   }
   if (canon->IsFloatingType()) {
-    return builder_.CreateFCmp(ir::CmpPredicate::kUNE, v,
+    return builder_.CreateFoldedFCmp(ir::CmpPredicate::kUNE, v,
                                Ir().GetFP(v->GetType(), 0.0), "tobool");
   }
   const auto* it = v->GetType()->As<ir::IntegerType>();
   assert(it && "scalar-to-bool on non-scalar");
   if (it->GetBits() == 1) return v;
-  return builder_.CreateICmp(ir::CmpPredicate::kNE, v, Ir().GetInt(it, 0),
+  return builder_.CreateFoldedICmp(ir::CmpPredicate::kNE, v, Ir().GetInt(it, 0),
                              "tobool");
 }
 
@@ -287,16 +287,16 @@ const ir::Value* CodeGenFunction::EmitScalarConversion(const ir::Value* v,
 
   if (to_c->IsBoolType()) {
     const ir::Value* b = EmitScalarToBool(v, from);
-    return builder_.CreateCast(ir::Opcode::kZExt, b, Ir().GetInt8Type(),
+    return builder_.CreateFoldedCast(ir::Opcode::kZExt, b, Ir().GetInt8Type(),
                                "frombool");
   }
 
   if (from_c->IsPointerType() && to_c->IsPointerType()) return v;
   if (from_c->IsPointerType() && to_c->IsIntegerType()) {
-    return builder_.CreateCast(ir::Opcode::kPtrToInt, v, dst, "conv");
+    return builder_.CreateFoldedCast(ir::Opcode::kPtrToInt, v, dst, "conv");
   }
   if (from_c->IsIntegerType() && to_c->IsPointerType()) {
-    return builder_.CreateCast(ir::Opcode::kIntToPtr, v, dst, "conv");
+    return builder_.CreateFoldedCast(ir::Opcode::kIntToPtr, v, dst, "conv");
   }
 
   bool from_fp = from_c->IsFloatingType();
@@ -305,16 +305,16 @@ const ir::Value* CodeGenFunction::EmitScalarConversion(const ir::Value* v,
     uint64_t fs = Ast().GetTypeSize(from), ts = Ast().GetTypeSize(to);
     // long double is lowered as double; sizes compare at the IR level.
     if (v->GetType() == dst) return v;
-    return builder_.CreateCast(
+    return builder_.CreateFoldedCast(
         ts < fs ? ir::Opcode::kFPTrunc : ir::Opcode::kFPExt, v, dst, "conv");
   }
   if (from_fp) {
-    return builder_.CreateCast(IsSigned(Ast(), to) ? ir::Opcode::kFPToSI
+    return builder_.CreateFoldedCast(IsSigned(Ast(), to) ? ir::Opcode::kFPToSI
                                                    : ir::Opcode::kFPToUI,
                                v, dst, "conv");
   }
   if (to_fp) {
-    return builder_.CreateCast(IsSigned(Ast(), from) ? ir::Opcode::kSIToFP
+    return builder_.CreateFoldedCast(IsSigned(Ast(), from) ? ir::Opcode::kSIToFP
                                                      : ir::Opcode::kUIToFP,
                                v, dst, "conv");
   }
@@ -322,8 +322,8 @@ const ir::Value* CodeGenFunction::EmitScalarConversion(const ir::Value* v,
   // Integer to integer.
   unsigned fw = v->GetType()->As<ir::IntegerType>()->GetBits();
   unsigned tw = dst->As<ir::IntegerType>()->GetBits();
-  if (tw < fw) return builder_.CreateCast(ir::Opcode::kTrunc, v, dst, "conv");
-  return builder_.CreateCast(IsSigned(Ast(), from) ? ir::Opcode::kSExt
+  if (tw < fw) return builder_.CreateFoldedCast(ir::Opcode::kTrunc, v, dst, "conv");
+  return builder_.CreateFoldedCast(IsSigned(Ast(), from) ? ir::Opcode::kSExt
                                                    : ir::Opcode::kZExt,
                              v, dst, "conv");
 }
@@ -410,21 +410,21 @@ const ir::Value* CodeGenFunction::EmitCastExpr(const CastExpr* e) {
       unsigned fw = v->GetType()->As<ir::IntegerType>()->GetBits();
       unsigned tw = dst->As<ir::IntegerType>()->GetBits();
       if (tw < fw) {
-        return builder_.CreateCast(ir::Opcode::kTrunc, v, dst, "conv");
+        return builder_.CreateFoldedCast(ir::Opcode::kTrunc, v, dst, "conv");
       }
-      return builder_.CreateCast(IsSigned(Ast(), sub->GetType())
+      return builder_.CreateFoldedCast(IsSigned(Ast(), sub->GetType())
                                      ? ir::Opcode::kSExt
                                      : ir::Opcode::kZExt,
                                  v, dst, "conv");
     }
     case CastKind::kIntegralToFloating:
-      return builder_.CreateCast(IsSigned(Ast(), sub->GetType())
+      return builder_.CreateFoldedCast(IsSigned(Ast(), sub->GetType())
                                      ? ir::Opcode::kSIToFP
                                      : ir::Opcode::kUIToFP,
                                  EmitScalarExpr(sub),
                                  ConvertType(e->GetType()), "conv");
     case CastKind::kFloatingToIntegral:
-      return builder_.CreateCast(IsSigned(Ast(), e->GetType())
+      return builder_.CreateFoldedCast(IsSigned(Ast(), e->GetType())
                                      ? ir::Opcode::kFPToSI
                                      : ir::Opcode::kFPToUI,
                                  EmitScalarExpr(sub),
@@ -434,7 +434,7 @@ const ir::Value* CodeGenFunction::EmitCastExpr(const CastExpr* e) {
       const ir::Type* dst = ConvertType(e->GetType());
       if (v->GetType() == dst) return v;  // long double == double here
       bool narrowing = v->GetType()->IsDouble() && dst->IsFloat();
-      return builder_.CreateCast(
+      return builder_.CreateFoldedCast(
           narrowing ? ir::Opcode::kFPTrunc : ir::Opcode::kFPExt, v, dst,
           "conv");
     }
@@ -443,16 +443,16 @@ const ir::Value* CodeGenFunction::EmitCastExpr(const CastExpr* e) {
     case CastKind::kPointerToBoolean: {
       const ir::Value* b =
           EmitScalarToBool(EmitScalarExpr(sub), sub->GetType());
-      return builder_.CreateCast(ir::Opcode::kZExt, b, Ir().GetInt8Type(),
+      return builder_.CreateFoldedCast(ir::Opcode::kZExt, b, Ir().GetInt8Type(),
                                  "frombool");
     }
     case CastKind::kNullToPointer:
       return Ir().GetNullPtr();
     case CastKind::kIntegralToPointer:
-      return builder_.CreateCast(ir::Opcode::kIntToPtr, EmitScalarExpr(sub),
+      return builder_.CreateFoldedCast(ir::Opcode::kIntToPtr, EmitScalarExpr(sub),
                                  Ir().GetPointerType(), "conv");
     case CastKind::kPointerToIntegral:
-      return builder_.CreateCast(ir::Opcode::kPtrToInt, EmitScalarExpr(sub),
+      return builder_.CreateFoldedCast(ir::Opcode::kPtrToInt, EmitScalarExpr(sub),
                                  ConvertType(e->GetType()), "conv");
     case CastKind::kBitCast:
     case CastKind::kNoOp:
@@ -481,16 +481,16 @@ const ir::Value* CodeGenFunction::EmitUnaryOperator(const UnaryOperator* e) {
     case UnaryOperatorKind::kMinus: {
       const ir::Value* v = EmitScalarExpr(sub);
       if (v->GetType()->IsFloatingPoint()) {
-        return builder_.CreateBinOp(ir::Opcode::kFSub,
+        return builder_.CreateFoldedBinOp(ir::Opcode::kFSub,
                                     Ir().GetFP(v->GetType(), -0.0), v, "fneg");
       }
-      return builder_.CreateBinOp(
+      return builder_.CreateFoldedBinOp(
           ir::Opcode::kSub,
           Ir().GetInt(v->GetType()->As<ir::IntegerType>(), 0), v, "neg");
     }
     case UnaryOperatorKind::kNot: {
       const ir::Value* v = EmitScalarExpr(sub);
-      return builder_.CreateBinOp(
+      return builder_.CreateFoldedBinOp(
           ir::Opcode::kXor, v,
           Ir().GetInt(v->GetType()->As<ir::IntegerType>(), ~uint64_t{0}),
           "not");
@@ -498,9 +498,9 @@ const ir::Value* CodeGenFunction::EmitUnaryOperator(const UnaryOperator* e) {
     case UnaryOperatorKind::kLNot: {
       const ir::Value* b =
           EmitScalarToBool(EmitScalarExpr(sub), sub->GetType());
-      const ir::Value* inverted = builder_.CreateBinOp(
+      const ir::Value* inverted = builder_.CreateFoldedBinOp(
           ir::Opcode::kXor, b, Ir().GetInt1(true), "lnot");
-      return builder_.CreateCast(ir::Opcode::kZExt, inverted,
+      return builder_.CreateFoldedCast(ir::Opcode::kZExt, inverted,
                                  ConvertType(e->GetType()), "lnot.ext");
     }
   }
@@ -525,9 +525,9 @@ const ir::Value* CodeGenFunction::EmitIncDec(const UnaryOperator* e) {
     if (is_inc) {
       next = Ir().GetInt8(1);
     } else {
-      const ir::Value* is_zero = builder_.CreateICmp(
+      const ir::Value* is_zero = builder_.CreateFoldedICmp(
           ir::CmpPredicate::kEQ, old, Ir().GetInt8(0), "bool.dec");
-      next = builder_.CreateCast(ir::Opcode::kZExt, is_zero,
+      next = builder_.CreateFoldedCast(ir::Opcode::kZExt, is_zero,
                                  Ir().GetInt8Type(), "frombool");
     }
   } else if (canon->IsPointerType()) {
@@ -535,11 +535,11 @@ const ir::Value* CodeGenFunction::EmitIncDec(const UnaryOperator* e) {
                               {Ir().GetInt64(is_inc ? 1 : ~uint64_t{0})},
                               "incdec.ptr");
   } else if (canon->IsFloatingType()) {
-    next = builder_.CreateBinOp(is_inc ? ir::Opcode::kFAdd
+    next = builder_.CreateFoldedBinOp(is_inc ? ir::Opcode::kFAdd
                                        : ir::Opcode::kFSub,
                                 old, Ir().GetFP(old->GetType(), 1.0), "inc");
   } else {
-    next = builder_.CreateBinOp(
+    next = builder_.CreateFoldedBinOp(
         is_inc ? ir::Opcode::kAdd : ir::Opcode::kSub, old,
         Ir().GetInt(old->GetType()->As<ir::IntegerType>(), 1),
         is_inc ? "inc" : "dec");
@@ -560,7 +560,7 @@ const ir::Value* CodeGenFunction::EmitIndexAsI64(const ir::Value* idx,
                      : ci->GetValue();
     return Ir().GetInt64(v);
   }
-  return builder_.CreateCast(IsSigned(Ast(), idx_type) ? ir::Opcode::kSExt
+  return builder_.CreateFoldedCast(IsSigned(Ast(), idx_type) ? ir::Opcode::kSExt
                                                        : ir::Opcode::kZExt,
                              idx, Ir().GetInt64Type(), "idxprom");
 }
@@ -572,7 +572,7 @@ const ir::Value* CodeGenFunction::EmitPointerAdd(const ir::Value* ptr,
                                                  bool negate) {
   const ir::Value* i = EmitIndexAsI64(idx, idx_type);
   if (negate) {
-    i = builder_.CreateBinOp(ir::Opcode::kSub, Ir().GetInt64(0), i,
+    i = builder_.CreateFoldedBinOp(ir::Opcode::kSub, Ir().GetInt64(0), i,
                              "idx.neg");
   }
   QualType pointee = ptr_type.GetCanonical()->GetPointeeType();
@@ -621,9 +621,9 @@ const ir::Value* CodeGenFunction::EmitScalarArith(BinaryOperatorKind op,
       unsigned rw = rhs->GetType()->As<ir::IntegerType>()->GetBits();
       if (lw != rw) {
         rhs = rw > lw
-                  ? builder_.CreateCast(ir::Opcode::kTrunc, rhs,
+                  ? builder_.CreateFoldedCast(ir::Opcode::kTrunc, rhs,
                                         lhs->GetType(), "sh.prom")
-                  : builder_.CreateCast(IsSigned(Ast(), rhs_ast_type)
+                  : builder_.CreateFoldedCast(IsSigned(Ast(), rhs_ast_type)
                                             ? ir::Opcode::kSExt
                                             : ir::Opcode::kZExt,
                                         rhs, lhs->GetType(), "sh.prom");
@@ -637,7 +637,7 @@ const ir::Value* CodeGenFunction::EmitScalarArith(BinaryOperatorKind op,
       assert(false && "not an arithmetic operator");
       return lhs;
   }
-  return builder_.CreateBinOp(opc, lhs, rhs,
+  return builder_.CreateFoldedBinOp(opc, lhs, rhs,
                               std::string(GetOpcodeName(opc)));
 }
 
@@ -658,7 +658,7 @@ const ir::Value* CodeGenFunction::EmitCompareI1(const BinaryOperator* e) {
       case BinaryOperatorKind::kEQ: p = ir::CmpPredicate::kOEQ; break;
       default: p = ir::CmpPredicate::kUNE; break;
     }
-    return builder_.CreateFCmp(p, lhs, rhs, "cmp");
+    return builder_.CreateFoldedFCmp(p, lhs, rhs, "cmp");
   }
 
   // Pointers compare unsigned; integers by their signedness.
@@ -684,7 +684,7 @@ const ir::Value* CodeGenFunction::EmitCompareI1(const BinaryOperator* e) {
       p = ir::CmpPredicate::kNE;
       break;
   }
-  return builder_.CreateICmp(p, lhs, rhs, "cmp");
+  return builder_.CreateFoldedICmp(p, lhs, rhs, "cmp");
 }
 
 const ir::Value* CodeGenFunction::EmitLogicalOp(const BinaryOperator* e) {
@@ -712,7 +712,7 @@ const ir::Value* CodeGenFunction::EmitLogicalOp(const BinaryOperator* e) {
                                         std::string(pfx) + ".val");
   phi->AddIncoming(Ir().GetInt1(!is_and), lhs_end);
   phi->AddIncoming(rhs_bool, rhs_end);
-  return builder_.CreateCast(ir::Opcode::kZExt, phi,
+  return builder_.CreateFoldedCast(ir::Opcode::kZExt, phi,
                              ConvertType(e->GetType()), "conv");
 }
 
@@ -778,7 +778,7 @@ const ir::Value* CodeGenFunction::EmitBinaryOperator(
     case BinaryOperatorKind::kEQ:
     case BinaryOperatorKind::kNE: {
       const ir::Value* i1 = EmitCompareI1(e);
-      return builder_.CreateCast(ir::Opcode::kZExt, i1,
+      return builder_.CreateFoldedCast(ir::Opcode::kZExt, i1,
                                  ConvertType(e->GetType()), "conv");
     }
     default:
@@ -791,16 +791,16 @@ const ir::Value* CodeGenFunction::EmitBinaryOperator(
   if (op == BinaryOperatorKind::kSub && l_ptr && r_ptr) {
     const ir::Value* l = EmitScalarExpr(lhs_e);
     const ir::Value* r = EmitScalarExpr(rhs_e);
-    const ir::Value* li = builder_.CreateCast(
+    const ir::Value* li = builder_.CreateFoldedCast(
         ir::Opcode::kPtrToInt, l, Ir().GetInt64Type(), "sub.ptr.lhs");
-    const ir::Value* ri = builder_.CreateCast(
+    const ir::Value* ri = builder_.CreateFoldedCast(
         ir::Opcode::kPtrToInt, r, Ir().GetInt64Type(), "sub.ptr.rhs");
     const ir::Value* diff =
-        builder_.CreateBinOp(ir::Opcode::kSub, li, ri, "sub.ptr.sub");
+        builder_.CreateFoldedBinOp(ir::Opcode::kSub, li, ri, "sub.ptr.sub");
     QualType pointee = lt.GetCanonical()->GetPointeeType();
     uint64_t size = Ast().GetTypeSize(pointee);
     if (size > 1) {
-      diff = builder_.CreateBinOp(ir::Opcode::kSDiv, diff,
+      diff = builder_.CreateFoldedBinOp(ir::Opcode::kSDiv, diff,
                                   Ir().GetInt64(size), "sub.ptr.div");
     }
     return diff;

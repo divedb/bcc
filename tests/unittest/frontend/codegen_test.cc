@@ -4,6 +4,7 @@
 #include "bcc/codegen/codegen_module.hh"
 #include "bcc/ir/ir_printer.hh"
 #include "bcc/ir/module.hh"
+#include "bcc/ir/verifier.hh"
 #include "frontend_fixture.hh"
 #include "gtest/gtest.h"
 
@@ -374,6 +375,38 @@ TEST_F(CodeGenTest, IndirectCallUnaffectedByNoReturn) {
       "void die(void);\n"
       "int main(void) { void (*p)(void) = die; p(); return 0; }\n");
   EXPECT_EQ(ir.find("unreachable"), std::string::npos) << ir;
+}
+
+TEST_F(CodeGenTest, ConstantFoldingAtBuild) {
+  // Step 0.4: IRBuilder folding variants — `1 + 2` never becomes an
+  // `add` instruction in -O0 output (docs/llvm_comparison/opt/simplify/
+  // constant-folding.md).
+  std::string ir = EmitIR("int main(void) { return 1 + 2; }");
+  EXPECT_EQ(ir.find("add i32"), std::string::npos) << ir;
+  EXPECT_TRUE(Contains(ir, "store i32 3")) << ir;
+}
+
+TEST_F(CodeGenTest, ConstantFoldingNegation) {
+  // The unary-minus codegen shape `sub 0, x` folds for constants.
+  std::string ir = EmitIR("int main(void) { int x = -5; return x; }");
+  EXPECT_EQ(ir.find("sub i32"), std::string::npos) << ir;
+  EXPECT_TRUE(Contains(ir, "store i32 -5")) << ir;
+}
+
+TEST_F(CodeGenTest, VerifierAcceptsCodegenOutput) {
+  // Step 0.3 T20: the verifier is clean on real codegen output — this is
+  // the standing integration invariant for every future pass.
+  std::string ir = EmitIR(
+      "int abs(int x) { return x < 0 ? -x : x; }\n"
+      "int sum(int n) { int s = 0; for (int i = 0; i < n; i++) s += i;"
+      " return s; }\n"
+      "int pick(int x) { switch (x) { case 1: return 10; case 2:"
+      " return 20; default: return 0; } }\n"
+      "int main(void) { int r = sum(3) + abs(-2); goto done; r = 9;"
+      " done: return pick(r) + r; }\n");
+  EXPECT_EQ(NumErrors(), 0u) << ir;
+  auto msgs = ir::VerifyModule(*module_);
+  ASSERT_TRUE(msgs.empty()) << msgs[0];
 }
 
 }  // namespace

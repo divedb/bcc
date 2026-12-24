@@ -1,10 +1,10 @@
-# x86-64 Linux 的 System V ABI 注意事项（LP64）
+## x86-64 Linux 的 System V ABI 注意事项（LP64）
 
 第 1–11 节的对象布局和跨编译单元调用约定按 [System V Application Binary Interface, AMD64 Architecture Processor Supplement（第 3 章）](https://gitlab.com/x86-psABIs/x86-64-ABI/-/raw/e1ce0983/x86-64-ABI/low-level-sys-info.tex) 核对。各节引文仅摘录对应条款的关键短语，省略处用 `…` 标记。
 
 单文件示例保存为 `demo.c`，用 `gcc -std=gnu11 demo.c -o demo && ./demo` 验证。双文件示例附有各自的命令。所有正确示例均应返回 0。GNU 汇编语法、测试方法和具体指令序列均为示例选择。
 
-## 1. 按自然对齐确定结构体成员偏移
+#### 1. 按自然对齐确定结构体成员偏移
 
 **Requirement**
 

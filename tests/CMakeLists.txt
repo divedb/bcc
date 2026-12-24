@@ -71,6 +71,8 @@ add_executable(bcc_ir_test
   unittest/ir/use_list_test.cc
   unittest/ir/cfg_test.cc
   unittest/ir/ir_mutation_test.cc
+  unittest/ir/verifier_test.cc
+  unittest/ir/folder_test.cc
 )
 
 target_link_libraries(bcc_ir_test

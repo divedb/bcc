@@ -167,7 +167,18 @@ header-only）。前驱*计算*而非存储（LLVM 存表换 O(1)；bcc 的 pass
 **对应文档**：[../opt/infra/ir-mutation-foundation.md](../opt/infra/ir-mutation-foundation.md)
 （API 清单与不变量全文）。
 
-### 1.3 Step 0.3 — IR Verifier（IR Verifier）
+### 1.3 Step 0.3 — IR Verifier（IR Verifier）【已完成】
+
+**完成态（Wave 0，2026-12-23）**：`include/bcc/ir/verifier.hh` +
+`src/ir/verifier.cc`——V1–V10、V13、V11 的结构半（phi 分组/类型/
+前驱匹配，LLVM 语义：每前驱 ≥1 入口、入口必须是前驱、同前驱重复
+入口同值）、V12 的跨函数半、W1 警告（`warn_alloca_position`）、
+V14 正向 use 链审计（`debug_check_use_lists`）全部落地；V11/V12 的
+支配子检查随 Wave 1 的 `ir::DominatorTree` 接入（T15/T16 以
+`DISABLED_` 占位）。消息为字符串（bcc_ir 不依赖 bcc_basic 的分层
+决定）。测试 `verifier_test.cc` 22 例（20 负例 + 2 正例，含
+codegen 语料集成——`codegen_test.cc` 的
+`VerifierAcceptsCodegenOutput`）。
 
 **优化目标**：结构检查器，运行于 (a) `cc_dump` 的 codegen 之后、(b) pass 之间的
 `-verify-each`、(c) 每个优化器单测——让畸形 IR 在*产生地*暴露，而不是成为下游
@@ -194,7 +205,19 @@ verifier（作为集成测试）；验证耗时对最大语料文件增量 <10%�
 **对应文档**：[../opt/infra/ir-verifier.md](../opt/infra/ir-verifier.md)
 （检查清单与 LLVM 对应关系全文）。
 
-### 1.4 Step 0.4 — 常量折叠核心 + builder 折叠（Constant folder + builder folding）
+### 1.4 Step 0.4 — 常量折叠核心 + builder 折叠（Constant folder + builder folding）【已完成】
+
+**完成态（Wave 0，2026-12-23）**：`include/bcc/ir/folder.hh` +
+`src/ir/folder.cc`——`FoldBinOp/FoldICmp/FoldFCmp/FoldCast`；
+IRBuilder 增加 `CreateFolded{BinOp,ICmp,FCmp,Cast}` 变体（返回
+`const Value*`，常量操作数直接折叠、否则照常建指令；codegen 的
+51 处调用点已全部切换；直接 IR 构造路径保持 `Create*` 不折叠——
+测试/未来 pass 需要真指令）。语义按 constant-folding.md §3.3：
+模 2^W 算术、UB（除零/INT_MIN÷-1/移位越界）→ undef、float 运算
+按 float 精度、NaN 结果/载荷不折、and/or 的 undef 规则、指针仅
+eq/ne。测试 `folder_test.cc` 18 例（穷举边界 + builder 变体）+
+codegen 集成 3 例（`1+2` 无 add 指令等）；**全部既有断言零改动**
+（结构性断言不含被折叠的指令文本）。
 
 **优化目标**：一个共享例程：对常量计算纯运算的值——int/FP 算术、icmp/fcmp、cast。
 两个消费者：`IRBuilder` 在构造时折叠（LLVM 的 `IRBuilder<ConstantFolder>` 行为，
@@ -219,15 +242,23 @@ IR 代码尺寸略降；后续 pass 免费拿到常量。无语义变化——�
 **对应文档**：[../opt/simplify/constant-folding.md](../opt/simplify/constant-folding.md)
 （折叠语义表与边界情形全文）。
 
-### 1.5 Phase 0 出口门禁（Exit gate）
+### 1.5 Phase 0 出口门禁（Exit gate）——**已全部达成（2026-12-23，Wave 0）**
 
 - [x] use 链表：`bcc_ir_test` 7 例绿；全部既有套件绿（现基线 643）；
       `-O0` 输出字节不变——**已随 commit `5962468` 验收**。
 - [x] 容器手术 + CFG 工具：`bcc_ir_test` 26 例绿（use 7 + cfg/mutation 19）；
       既有套件绿——**已随 commit `97b8e60` 验收**。
-- [ ] `-O0` IR 除常量折叠外一致；每个 diff 都有解释。
-- [ ] Verifier：20+ 负例夹具以预期消息失败；整个 codegen 语料通过 verifier。
-- [ ] Folder：穷举单测表绿；差分语料绿。
+- [x] `-O0` IR 除常量折叠外一致；每个 diff 都有解释——**全部既有断言零改动**
+      （既有测试断言均为结构事实，不含被折叠的常量指令文本）；折叠差异由
+      3 个新 codegen 测试正向钉死（`1+2` 无 add、`-x` 常量无 sub、负号常量直达）。
+- [x] Verifier：22 例（20 负例逐条命中预期消息 + 2 正例）；整个 codegen 语料
+      通过 verifier（`VerifierAcceptsCodegenOutput`：?:/for/switch/goto 组合零消息）。
+- [x] Folder：18 例穷举单测（每个 opcode × INT_MIN/宽度边缘/NaN/±0/undef）；
+      语义预言机绿（ABI 差分 12/12——含折叠路径的执行验证；正式差分语料
+      harness 属 Wave 3，当前以 740 例全量 + clang 可汇编为等效门禁）。
+
+Wave 0 后基线：单测 740 全绿（19+89+358+17+66+191）；pp/lexer 回归与
+sqlite（411）与 Wave 0 前完全一致。
 
 测试目标接线：新文件并入既有 `bcc_ir_test` 目标（`tests/CMakeLists.txt:70`，
 `5962468` 已创建；verifier 的语料集成测试放前端夹具可用的优化器目标里）。

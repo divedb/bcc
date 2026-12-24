@@ -141,9 +141,11 @@ target_link_libraries(bcc_parse
 # The bcc IR: a self-contained SSA representation printed as valid LLVM IR.
 # Independent of the AST libraries (mirrors the llvm/IR <-> clang/AST split).
 add_library(bcc_ir
+  ir/folder.cc
   ir/instruction.cc
   ir/ir_context.cc
   ir/ir_printer.cc
+  ir/verifier.cc
   ir/value.cc
 )
 
