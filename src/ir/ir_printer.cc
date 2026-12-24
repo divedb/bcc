@@ -7,6 +7,7 @@
 #include "bcc/ir/basic_block.hh"
 #include "bcc/ir/function.hh"
 #include "bcc/ir/instruction.hh"
+#include "bcc/support/x87.hh"
 
 namespace bcc::ir {
 
@@ -39,8 +40,16 @@ std::string EscapeStringBytes(const std::string& bytes) {
   return out;
 }
 
-std::string FormatFPBits(double value) {
+std::string FormatFPBits(const ConstantFP& fp) {
   char buf[32];
+  if (fp.GetType()->IsX86FP80()) {
+    const auto bits = X87Bits::FromValue(fp.GetValue());
+    std::snprintf(buf, sizeof(buf), "0xK%04X%016llX",
+                  static_cast<unsigned>(bits.sign_exponent),
+                  static_cast<unsigned long long>(bits.significand));
+    return buf;
+  }
+  const double value = static_cast<double>(fp.GetValue());
   std::snprintf(buf, sizeof(buf), "0x%016llX",
                 static_cast<unsigned long long>(std::bit_cast<uint64_t>(value)));
   return buf;
@@ -349,6 +358,8 @@ std::string IRPrinter::TypeStr(const Type* t) {
       return "i" + std::to_string(t->As<IntegerType>()->GetBits());
     case TypeKind::kFloat: return "float";
     case TypeKind::kDouble: return "double";
+    case TypeKind::kX86FP80:
+      return "x86_fp80";
     case TypeKind::kPointer: return "ptr";
     case TypeKind::kArray: {
       const auto* at = t->As<ArrayType>();
@@ -392,7 +403,7 @@ std::string IRPrinter::ConstantStr(const Constant* c) {
       return std::to_string(ci->GetSExtValue());
     }
     case ValueKind::kConstantFP:
-      return FormatFPBits(c->As<ConstantFP>()->GetValue());
+      return FormatFPBits(*c->As<ConstantFP>());
     case ValueKind::kConstantNullPtr:
       return "null";
     case ValueKind::kConstantUndef:

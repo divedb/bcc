@@ -139,11 +139,9 @@ const ir::Value* CodeGenFunction::EmitScalarConversion(const ir::Value* v,
   bool from_fp = from_c->IsFloatingType();
   bool to_fp = to_c->IsFloatingType();
   if (from_fp && to_fp) {
-    uint64_t fs = Ast().GetTypeSize(from), ts = Ast().GetTypeSize(to);
-    // long double is lowered as double; sizes compare at the IR level.
-    if (v->GetType() == dst) return v;
+    const bool narrowing = dst->GetFPBitWidth() < v->GetType()->GetFPBitWidth();
     return builder_.CreateFoldedCast(
-        ts < fs ? ir::Opcode::kFPTrunc : ir::Opcode::kFPExt, v, dst, "conv");
+        narrowing ? ir::Opcode::kFPTrunc : ir::Opcode::kFPExt, v, dst, "conv");
   }
   if (from_fp) {
     return builder_.CreateFoldedCast(IsSigned(Ast(), to) ? ir::Opcode::kFPToSI
@@ -178,10 +176,8 @@ const ir::Value* CodeGenFunction::EmitScalarExpr(const Expr* e) {
       return Ir().GetInt(ConvertType(e->GetType())->As<ir::IntegerType>(),
                          e->As<CharacterLiteral>()->GetValue());
     case StmtClass::kFloatingLiteral: {
-      double v = e->As<FloatingLiteral>()->GetValue();
-      const ir::Type* t = ConvertType(e->GetType());
-      if (t->IsFloat()) v = static_cast<float>(v);
-      return Ir().GetFP(t, v);
+      return Ir().GetFP(ConvertType(e->GetType()),
+                        e->As<FloatingLiteral>()->GetValue());
     }
     case StmtClass::kOffsetOfExpr: {
       const auto* offset = e->As<OffsetOfExpr>();
@@ -280,13 +276,8 @@ const ir::Value* CodeGenFunction::EmitCastExpr(const CastExpr* e) {
                                  EmitScalarExpr(sub),
                                  ConvertType(e->GetType()), "conv");
     case CastKind::kFloatingCast: {
-      const ir::Value* v = EmitScalarExpr(sub);
-      const ir::Type* dst = ConvertType(e->GetType());
-      if (v->GetType() == dst) return v;  // long double == double here
-      bool narrowing = v->GetType()->IsDouble() && dst->IsFloat();
-      return builder_.CreateFoldedCast(
-          narrowing ? ir::Opcode::kFPTrunc : ir::Opcode::kFPExt, v, dst,
-          "conv");
+      return EmitScalarConversion(EmitScalarExpr(sub), sub->GetType(),
+                                  e->GetType());
     }
     case CastKind::kIntegralToBoolean:
     case CastKind::kFloatingToBoolean:

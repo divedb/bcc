@@ -82,6 +82,22 @@ TEST(NumericLiteralParserTest, ParsesAPFloatValuesAndSuffixSemantics) {
   EXPECT_DOUBLE_EQ(single.Value().ToDouble(), 1.5);
 }
 
+TEST(NumericLiteralParserTest, LongDoublePreservesX87SignificandAndExponent) {
+  for (const char* spelling :
+       {"1.0000000000000000001L", "0x1.0000000000000002p0l"}) {
+    auto parsed = NumericLiteralParser(spelling).GetFloatValue();
+    ASSERT_TRUE(static_cast<bool>(parsed));
+    EXPECT_EQ(parsed.Value().GetFormat(), fmt::kX87_80);
+    EXPECT_EQ(parsed.Value().ToLongDouble(), 1.0L + 0x1p-63L);
+  }
+  auto large = NumericLiteralParser("1e4000L").GetFloatValue();
+  ASSERT_TRUE(static_cast<bool>(large));
+  EXPECT_EQ(large.Value().ToLongDouble(), 1e4000L);
+  auto inf = APFloat::GetInf(fmt::kX87_80).BitcastToAPInt();
+  EXPECT_TRUE(inf.GetBit(63));
+  EXPECT_TRUE(APFloat(fmt::kX87_80, inf).IsInfinity());
+}
+
 TEST(NumericLiteralParserTest, RejectsMalformedValues) {
   for (const char* spelling : {"099", "0x", "1e+", "1''2"}) {
     NumericLiteralParser literal(spelling);

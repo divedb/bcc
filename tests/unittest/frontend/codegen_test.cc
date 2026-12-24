@@ -33,6 +33,39 @@ class CodeGenTest : public FrontendTest {
   std::unique_ptr<ir::Module> module_;
 };
 
+TEST_F(CodeGenTest, LongDoubleConstantsAndCasts) {
+  const auto ir = EmitIR(R"(
+    #include <float.h>
+    _Static_assert(LDBL_MANT_DIG == 64 && LDBL_DECIMAL_DIG == 21, "x87");
+    _Static_assert(sizeof(long double) == 16, "storage");
+    _Static_assert((unsigned long)18446744073709551615.L == ~0UL, "u64");
+    long double next = 1.L + LDBL_EPSILON;
+    long double largest = LDBL_MAX;
+    long double smallest = LDBL_TRUE_MIN;
+    long double neg = -0.0L;
+    long double rounded = (double)(1.L + LDBL_EPSILON);
+    int greater = 1.0000000000000000001L > 1.L;
+    long double extend(float x, double y) { return x + (long double)y; }
+    double narrow(long double x) { return x; }
+    float narrowf(long double x) { return x; }
+    int cmp(long double x) { return x > 1.0L; }
+  )");
+  EXPECT_TRUE(Contains(ir, "@next = global x86_fp80 0xK3FFF8000000000000001"));
+  EXPECT_TRUE(
+      Contains(ir, "@largest = global x86_fp80 0xK7FFEFFFFFFFFFFFFFFFF"));
+  EXPECT_TRUE(
+      Contains(ir, "@smallest = global x86_fp80 0xK00000000000000000001"));
+  EXPECT_TRUE(Contains(ir, "@neg = global x86_fp80 0xK80000000000000000000"));
+  EXPECT_TRUE(
+      Contains(ir, "@rounded = global x86_fp80 0xK3FFF8000000000000000"));
+  EXPECT_TRUE(Contains(ir, "@greater = global i32 1"));
+  EXPECT_TRUE(Contains(ir, "fpext float"));
+  EXPECT_TRUE(Contains(ir, "fpext double"));
+  EXPECT_TRUE(Contains(ir, "fptrunc x86_fp80"));
+  EXPECT_TRUE(Contains(ir, "fcmp ogt x86_fp80"));
+  EXPECT_TRUE(ir::VerifyModule(*module_).empty());
+}
+
 TEST_F(CodeGenTest, VolatilePointerAndPointeeAreIndependent) {
   const auto ir = EmitIR(R"(
     volatile int *p;

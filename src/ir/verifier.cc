@@ -233,12 +233,8 @@ class Verifier {
       if (!lhs_ty->IsInteger() && !lhs_ty->IsPointer()) {
         Report(f, bb, "icmp requires integer or pointer operands");
       }
-    } else {
-      if (lhs_ty->IsFloat() || lhs_ty->IsDouble()) {
-        // ok
-      } else {
-        Report(f, bb, "fcmp operands must both be float or both double");
-      }
+    } else if (!lhs_ty->IsFloatingPoint()) {
+      Report(f, bb, "fcmp requires floating-point operands");
     }
   }
 
@@ -266,12 +262,17 @@ class Verifier {
         if (!ok) Report(f, bb, std::string(name) + " requires an integer source and a wider integer destination");
         break;
       case Opcode::kFPTrunc:
-        ok = src->IsDouble() && dst->IsFloat();
-        if (!ok) Report(f, bb, "fptrunc requires a double source and float destination");
+        ok = dst->IsFloatingPoint() &&
+             src->GetFPBitWidth() > dst->GetFPBitWidth();
+        if (!ok)
+          Report(f, bb,
+                 "fptrunc requires a narrower floating-point destination");
         break;
       case Opcode::kFPExt:
-        ok = src->IsFloat() && dst->IsDouble();
-        if (!ok) Report(f, bb, "fpext requires a float source and double destination");
+        ok = src->IsFloatingPoint() &&
+             src->GetFPBitWidth() < dst->GetFPBitWidth();
+        if (!ok)
+          Report(f, bb, "fpext requires a wider floating-point destination");
         break;
       case Opcode::kFPToSI:
       case Opcode::kFPToUI:

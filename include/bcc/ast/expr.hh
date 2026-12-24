@@ -103,19 +103,18 @@ class IntegerLiteral final : public Expr {
 
 class FloatingLiteral final : public Expr {
  public:
-  FloatingLiteral(double value, QualType type, SourceLocation loc)
-      : Expr(StmtClass::kFloatingLiteral, type, ValueKind::kRValue,
-             {loc, loc}),
+  FloatingLiteral(long double value, QualType type, SourceLocation loc)
+      : Expr(StmtClass::kFloatingLiteral, type, ValueKind::kRValue, {loc, loc}),
         value_(value) {}
 
-  double GetValue() const noexcept { return value_; }
+  long double GetValue() const noexcept { return value_; }
 
   static bool ClassOf(const Stmt* s) noexcept {
     return s->GetStmtClass() == StmtClass::kFloatingLiteral;
   }
 
  private:
-  double value_;
+  long double value_;
 };
 
 /// A character constant. Type is int in C (C11 6.4.4.4p10).

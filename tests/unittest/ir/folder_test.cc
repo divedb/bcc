@@ -167,6 +167,27 @@ TEST_F(FolderTest, UndefMixtures) {
 // FP arithmetic (operand precision; NaN results never fold).
 //===----------------------------------------------------------------------===//
 
+TEST_F(FolderTest, X87ConstantIdentityAndFolding) {
+  const auto* ty = ctx_.GetX86FP80Type();
+  const auto* one = ctx_.GetFP(ty, 1.0L);
+  const auto* eps = ctx_.GetFP(ty, 0x1p-63L);
+  const auto* next = ctx_.GetFP(ty, 1.0L + 0x1p-63L);
+  EXPECT_NE(one, next);
+  EXPECT_NE(one, ctx_.GetFP(ty, 2.0L));
+  EXPECT_NE(ctx_.GetFP(ty, 0.0L), ctx_.GetFP(ty, -0.0L));
+  EXPECT_EQ(FoldBinOp(Opcode::kFAdd, one, eps, ctx_), next);
+  EXPECT_EQ(FoldBinOp(Opcode::kFSub, next, one, ctx_), eps);
+  EXPECT_EQ(FoldBinOp(Opcode::kFDiv, one, ctx_.GetFP(ty, 3), ctx_),
+            ctx_.GetFP(ty, 1.0L / 3));
+  EXPECT_EQ(FoldFCmp(CmpPredicate::kOGT, next, one, ctx_), ctx_.GetInt1(true));
+  EXPECT_EQ(FoldCast(Opcode::kFPTrunc, next, ctx_.GetDoubleType(), ctx_),
+            nullptr);
+  const auto* wide = ctx_.GetFP(ty, 18446744073709551615.0L);
+  const auto* bits = ctx_.GetInt64(UINT64_MAX);
+  EXPECT_EQ(FoldCast(Opcode::kUIToFP, bits, ty, ctx_), wide);
+  EXPECT_EQ(FoldCast(Opcode::kFPToUI, wide, ctx_.GetInt64Type(), ctx_), bits);
+}
+
 TEST_F(FolderTest, FPArithmetic) {
   const auto f64 = ctx_.GetDoubleType();
   EXPECT_DOUBLE_EQ(

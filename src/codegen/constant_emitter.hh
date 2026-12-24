@@ -16,7 +16,7 @@ class ConstantEmitter {
 
  private:
   std::optional<int64_t> FoldInt(const Expr* e);
-  std::optional<double> FoldFP(const Expr* e);
+  std::optional<long double> FoldFP(const Expr* e);
   const ir::Constant* FoldPointer(const Expr* e);
   const ir::Constant* FoldAddress(const Expr* e);
   const ir::Constant* EmitArray(const Expr* e, QualType type);

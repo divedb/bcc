@@ -34,10 +34,10 @@ const ir::Constant* ConstantEmitter::Emit(const Expr* e, QualType dest_type) {
     return ir_.GetInt(it, static_cast<uint64_t>(*v));
   }
   if (canon->IsFloatingType()) {
-    std::optional<double> v = FoldFP(e);
+    auto v = FoldFP(e);
     if (!v) return nullptr;
     const ir::Type* t = cgm_.GetTypes().Convert(dest_type);
-    return ir_.GetFP(t, t->IsFloat() ? static_cast<float>(*v) : *v);
+    return ir_.GetFP(t, *v);
   }
   if (canon->IsPointerType()) return FoldPointer(e);
   if (canon->IsArrayType()) return EmitArray(e, dest_type);
@@ -90,6 +90,27 @@ std::optional<int64_t> ConstantEmitter::FoldInt(const Expr* e) {
     }
     case StmtClass::kBinaryOperator: {
       const auto* bo = e->As<BinaryOperator>();
+      if (bo->GetLHS()->GetType()->IsFloatingType()) {
+        auto lhs = FoldFP(bo->GetLHS());
+        auto rhs = FoldFP(bo->GetRHS());
+        if (!lhs || !rhs) return std::nullopt;
+        switch (bo->GetOpcode()) {
+          case BinaryOperatorKind::kLT:
+            return *lhs < *rhs;
+          case BinaryOperatorKind::kLE:
+            return *lhs <= *rhs;
+          case BinaryOperatorKind::kGT:
+            return *lhs > *rhs;
+          case BinaryOperatorKind::kGE:
+            return *lhs >= *rhs;
+          case BinaryOperatorKind::kEQ:
+            return *lhs == *rhs;
+          case BinaryOperatorKind::kNE:
+            return *lhs != *rhs;
+          default:
+            return std::nullopt;
+        }
+      }
       // Short-circuit forms first (RHS may be non-constant but unevaluated).
       if (bo->GetOpcode() == BinaryOperatorKind::kLAnd ||
           bo->GetOpcode() == BinaryOperatorKind::kLOr) {
@@ -175,10 +196,10 @@ std::optional<int64_t> ConstantEmitter::FoldInt(const Expr* e) {
           if (std::optional<int64_t> v = FoldInt(sub)) return *v != 0;
           return std::nullopt;
         case CastKind::kFloatingToBoolean:
-          if (std::optional<double> v = FoldFP(sub)) return *v != 0.0;
+          if (auto v = FoldFP(sub)) return *v != 0.0;
           return std::nullopt;
         case CastKind::kFloatingToIntegral: {
-          std::optional<double> v = FoldFP(sub);
+          auto v = FoldFP(sub);
           if (!v) return std::nullopt;
           return Normalize(ast_.IsSignedIntegerType(e->GetType())
                                ? static_cast<int64_t>(*v)
@@ -197,7 +218,7 @@ std::optional<int64_t> ConstantEmitter::FoldInt(const Expr* e) {
   }
 }
 
-std::optional<double> ConstantEmitter::FoldFP(const Expr* e) {
+std::optional<long double> ConstantEmitter::FoldFP(const Expr* e) {
   switch (e->GetStmtClass()) {
     case StmtClass::kFloatingLiteral:
       return e->As<FloatingLiteral>()->GetValue();
@@ -207,7 +228,7 @@ std::optional<double> ConstantEmitter::FoldFP(const Expr* e) {
       return FoldFP(e->As<GenericSelectionExpr>()->GetChosenExpr());
     case StmtClass::kUnaryOperator: {
       const auto* uo = e->As<UnaryOperator>();
-      std::optional<double> v = FoldFP(uo->GetSubExpr());
+      auto v = FoldFP(uo->GetSubExpr());
       if (!v) return std::nullopt;
       switch (uo->GetOpcode()) {
         case UnaryOperatorKind::kPlus: return v;
@@ -217,16 +238,33 @@ std::optional<double> ConstantEmitter::FoldFP(const Expr* e) {
     }
     case StmtClass::kBinaryOperator: {
       const auto* bo = e->As<BinaryOperator>();
-      std::optional<double> l = FoldFP(bo->GetLHS());
-      std::optional<double> r = FoldFP(bo->GetRHS());
+      auto l = FoldFP(bo->GetLHS());
+      auto r = FoldFP(bo->GetRHS());
       if (!l || !r) return std::nullopt;
-      switch (bo->GetOpcode()) {
-        case BinaryOperatorKind::kMul: return *l * *r;
-        case BinaryOperatorKind::kDiv: return *l / *r;
-        case BinaryOperatorKind::kAdd: return *l + *r;
-        case BinaryOperatorKind::kSub: return *l - *r;
-        default: return std::nullopt;
-      }
+      auto fold = [&]<typename T>() -> std::optional<long double> {
+        T a = static_cast<T>(*l), b = static_cast<T>(*r);
+        switch (bo->GetOpcode()) {
+          case BinaryOperatorKind::kMul:
+            return a * b;
+          case BinaryOperatorKind::kDiv:
+            return a / b;
+          case BinaryOperatorKind::kAdd:
+            return a + b;
+          case BinaryOperatorKind::kSub:
+            return a - b;
+          default:
+            return std::nullopt;
+        }
+      };
+      if (ast_.GetTypeSize(e->GetType()) == 4) return fold.operator()<float>();
+      if (ast_.GetTypeSize(e->GetType()) == 8) return fold.operator()<double>();
+      return fold.operator()<long double>();
+    }
+    case StmtClass::kConditionalOperator: {
+      const auto* co = e->As<ConditionalOperator>();
+      auto cond = FoldInt(co->GetCond());
+      if (!cond) return std::nullopt;
+      return FoldFP(*cond ? co->GetTrueExpr() : co->GetFalseExpr());
     }
     case StmtClass::kImplicitCastExpr:
     case StmtClass::kCStyleCastExpr: {
@@ -236,19 +274,18 @@ std::optional<double> ConstantEmitter::FoldFP(const Expr* e) {
         case CastKind::kIntegralToFloating: {
           std::optional<int64_t> v = FoldInt(sub);
           if (!v) return std::nullopt;
-          if (ast_.IsSignedIntegerType(sub->GetType())) {
-            return static_cast<double>(*v);
-          }
-          return static_cast<double>(static_cast<uint64_t>(*v));
+          long double fp =
+              ast_.IsSignedIntegerType(sub->GetType())
+                  ? static_cast<long double>(*v)
+                  : static_cast<long double>(static_cast<uint64_t>(*v));
+          return ir_.GetFP(cgm_.GetTypes().Convert(e->GetType()), fp)
+              ->GetValue();
         }
         case CastKind::kFloatingCast: {
-          std::optional<double> v = FoldFP(sub);
+          auto v = FoldFP(sub);
           if (!v) return std::nullopt;
-          // Narrowing through float must round like the runtime would.
-          if (ast_.GetTypeSize(e->GetType()) == 4) {
-            return static_cast<double>(static_cast<float>(*v));
-          }
-          return v;
+          return ir_.GetFP(cgm_.GetTypes().Convert(e->GetType()), *v)
+              ->GetValue();
         }
         case CastKind::kNoOp:
           return FoldFP(sub);

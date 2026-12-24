@@ -14,6 +14,7 @@ enum class TypeKind : uint8_t {
   kInteger,   ///< iN, N in {1, 8, 16, 32, 64}
   kFloat,     ///< IEEE binary32
   kDouble,    ///< IEEE binary64
+  kX86FP80,   ///< x87 extended precision (16-byte SysV storage)
   kPointer,   ///< opaque `ptr`; pointee types live in load/store/gep operands
   kArray,     ///< [N x T]
   kStruct,    ///< named %struct.X / %union.U with explicit padding fields
@@ -35,7 +36,13 @@ class Type {
   bool IsInteger() const noexcept { return kind_ == TypeKind::kInteger; }
   bool IsFloat() const noexcept { return kind_ == TypeKind::kFloat; }
   bool IsDouble() const noexcept { return kind_ == TypeKind::kDouble; }
-  bool IsFloatingPoint() const noexcept { return IsFloat() || IsDouble(); }
+  bool IsX86FP80() const noexcept { return kind_ == TypeKind::kX86FP80; }
+  unsigned GetFPBitWidth() const noexcept {
+    if (IsFloat()) return 32;
+    if (IsDouble()) return 64;
+    return IsX86FP80() ? 80 : 0;
+  }
+  bool IsFloatingPoint() const noexcept { return GetFPBitWidth() != 0; }
   bool IsPointer() const noexcept { return kind_ == TypeKind::kPointer; }
   bool IsArray() const noexcept { return kind_ == TypeKind::kArray; }
   bool IsStruct() const noexcept { return kind_ == TypeKind::kStruct; }

@@ -187,21 +187,20 @@ class ConstantInt final : public Constant {
   uint64_t value_;
 };
 
-/// \brief A float/double constant, stored as double (float-typed constants
-///        hold a value exactly representable in float).
+/// A floating constant rounded to its IR type, held without further loss.
 class ConstantFP final : public Constant {
  public:
-  ConstantFP(const Type* type, double value)
+  ConstantFP(const Type* type, long double value)
       : Constant(ValueKind::kConstantFP, type), value_(value) {}
 
-  double GetValue() const noexcept { return value_; }
+  long double GetValue() const noexcept { return value_; }
 
   static bool ClassOf(const Value* v) noexcept {
     return v->GetValueKind() == ValueKind::kConstantFP;
   }
 
  private:
-  double value_;
+  long double value_;
 };
 
 /// \brief The `null` pointer constant.

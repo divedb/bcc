@@ -126,6 +126,10 @@ std::optional<ICEValue> Sema::EvaluateICE(const Expr* e) const {
           // C11 6.6p6 permits casting a floating *constant* to an integer.
           const Expr* inner = sub->IgnoreParenImpCasts();
           if (const auto* fl = inner->As<FloatingLiteral>()) {
+            if (is_unsigned) {
+              return wrap(
+                  static_cast<int64_t>(static_cast<uint64_t>(fl->GetValue())));
+            }
             return wrap(static_cast<int64_t>(fl->GetValue()));
           }
           return std::nullopt;

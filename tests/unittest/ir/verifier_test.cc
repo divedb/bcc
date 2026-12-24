@@ -48,6 +48,21 @@ class VerifierTest : public ::testing::Test {
   }
 };
 
+TEST_F(VerifierTest, X87CastDirection) {
+  const auto* fp80 = ctx_.GetX86FP80Type();
+  auto* f = MakeFunction("casts", ctx_.GetVoidType());
+  auto b = MakeBuilder(AddBlock(f, "entry"));
+  b.CreateCast(Opcode::kFPExt, ctx_.GetFP(fp80, 1), ctx_.GetDoubleType(),
+               "bad1");
+  b.CreateCast(Opcode::kFPTrunc, ctx_.GetFP(ctx_.GetFloatType(), 1), fp80,
+               "bad2");
+  b.CreateRetVoid();
+  const auto errors = VerifyModule(module_);
+  ASSERT_EQ(errors.size(), 2u);
+  EXPECT_TRUE(Contains(errors[0], "fpext"));
+  EXPECT_TRUE(Contains(errors[1], "fptrunc"));
+}
+
 // T1: block without a terminator.
 TEST_F(VerifierTest, BlockMissingTerminator) {
   Function* f = MakeFunction("f", ctx_.GetInt32Type());

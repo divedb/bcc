@@ -98,20 +98,21 @@ volatile 访存的次数和相对顺序。
 
 ---
 
+### 1. `long double` 与 x86-64 SysV ABI（已实现）
+
+IR 使用 `x86_fp80`，对象大小和自然对齐均为 16 字节。字面量、静态初始化、
+常量折叠和类型转换保留 x87 精度。常量唯一化和 `0xK` 输出只使用 80 位编码，
+忽略对象末尾的填充。内建 `<float.h>` 同步提供 x87 的 `LDBL_*` 常量。
+
+用 Clang 18 编译 bcc 输出的 IR 后，通过 `nm -S` 确认
+`long double a[2]` 占 32 字节，含 `long double` 和 `int` 的 union
+以浮点成员初始化时占 16 字节。跨编译单元的传参、返回及变参调用见
+`AbiParamAttrTest.LongDoubleLayoutAndCallsMatchSystemCompiler`。
+
+**宿主限制** 当前编译器使用小端原生 x87 `long double` 解析和计算常量。
+若要在其他浮点格式的宿主上交叉编译，需补齐与宿主无关的扩展精度运算。
+
 ## P0 — 静默生成错误代码
-
-### 1. `long double` 的存储大小与 x86-64 SysV ABI
-
-AST 按 16 字节布局，CodeGen 却生成 8 字节的 `double`。以下是用
-Clang 18 编译 bcc 输出的 IR 后，通过 `nm -S` 测得的符号大小。
-
-| 声明 | AST 大小 | 目标文件大小 |
-| --- | ---: | ---: |
-| `long double a[2];` | 32 | 16 |
-| `union U { long double x; int i; } u = { .x = 1.0L };` | 16 | 8 |
-
-需要补齐 `x86_fp80`、浮点常量精度、转换、打印及 x87 ABI 分类。
-验收时同时检查数组步长、union 存储大小与跨编译器传参和返回。
 
 ### 2. `_Atomic`(无 atomic 指令族)
 
@@ -245,7 +246,7 @@ INTEGER/SSE eightbyte 分类):
 - 已知限制:3/5/6/7 字节尾块(packed 结构)与变参 `...` 里的聚合
   实参 → `err_codegen_cannot_compile` 诊断(不静默错降)
 - 互操作验证:与 gcc/clang-18/clang-24 编译的 callee 链接执行,
-  `tests/unittest/ir/abi_param_attr_test.cc` 9 个测试
+  见 `tests/unittest/ir/abi_param_attr_test.cc`
 
 ---
 
@@ -291,15 +292,14 @@ definition 已由两遍 emit 解决,`common` 非必需 → 低优先级。
 
 ## 建议实施顺序
 
-1. **P0** 修复 `long double` 的对象大小、精度和调用约定。
-2. **P0** 补齐原子访存、读改写、栅栏和 `stdatomic.h`。在实现前诊断不支持的原子访问。
-3. **崩溃 C1–C3** 排查预处理器的 pragma 崩溃。
-4. **P1** 建立 intrinsic 声明机制，供变参和动态栈分配复用。
-5. **P1** 补齐 `_Thread_local` 和 TLS 全局变量属性。
-6. **P1** 实现动态 alloca、作用域栈恢复和 VLA。
-7. **P1** 实现变参内建和聚合变参 ABI。
-8. **P1** 支持非零位域静态初始化和 `_Complex`。
-9. **P2** 修正 C inline 链接语义，补齐其余函数和参数属性。
+1. **P0** 补齐原子访存、读改写、栅栏和 `stdatomic.h`。在实现前诊断不支持的原子访问。
+2. **崩溃 C1–C3** 排查预处理器的 pragma 崩溃。
+3. **P1** 建立 intrinsic 声明机制，供变参和动态栈分配复用。
+4. **P1** 补齐 `_Thread_local` 和 TLS 全局变量属性。
+5. **P1** 实现动态 alloca、作用域栈恢复和 VLA。
+6. **P1** 实现变参内建和聚合变参 ABI。
+7. **P1** 支持非零位域静态初始化和 `_Complex`。
+8. **P2** 修正 C inline 链接语义，补齐其余函数和参数属性。
 
 ## 标准合规捷径(C11 允许的"诚实拒绝")
 

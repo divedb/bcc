@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "bcc/support/apint.hh"
+#include "bcc/support/x87.hh"
 
 namespace bcc {
 
@@ -376,6 +377,14 @@ class APFloat {
   ///         APFloat.
   double ToDouble() const;
 
+  long double ToLongDouble() const {
+    if (fmt_ != fmt::kX87_80) return ToDouble();
+    const auto bits = BitcastToAPInt();
+    return X87Bits{bits.GetZExtValue(),
+                   static_cast<uint16_t>(bits.LShr(64).GetZExtValue())}
+        .ToValue();
+  }
+
   /// \brief Bitcast this APFloat to an APInt.
   ///
   /// \return An APInt representing the bit pattern of this APFloat.
@@ -477,6 +486,7 @@ inline APInt APFloat::BitcastToAPInt() const {
     APInt sig = significand_;
 
     if (fmt_.has_int_bit) {
+      if (IsInfinity() || IsNaN()) result.SetBit(fmt_.mant_bits);
       // x87: bits [62:0] = mantissa, bit 63 = integer bit, all in mantissa
       // field
       for (unsigned i = 0; i < fmt_.SigBits() && i < fmt_.mant_bits + 1; ++i)
@@ -527,6 +537,7 @@ inline APFloat::APFloat(FloatFormat fmt, const APInt& bits)
 
   if (biased_exp == maxExp) {
     // NaN or Infinity
+    if (fmt.has_int_bit) mantissa.ClearBit(fmt.mant_bits);
     bool mantZero = mantissa.IsZero();
     if (mantZero) {
       category_ = FloatCategory::kInfinity;
@@ -568,6 +579,7 @@ inline APFloat::APFloat(FloatFormat fmt, double v) : APFloat(fmt) {
 }
 
 inline double APFloat::ToDouble() const {
+  if (fmt_ == fmt::kX87_80) return static_cast<double>(ToLongDouble());
   APFloat d = Convert(fmt::kDouble);
   APInt bits = d.BitcastToAPInt();
   uint64_t raw = bits.GetZExtValue();
@@ -1665,6 +1677,15 @@ inline APFloat::APFloat(FloatFormat fmt, std::string_view str, FloatStatus* st,
   if (restl.starts_with("nan")) {
     *this = GetNaN(fmt, neg, false, 0);
 
+    return;
+  }
+
+  if (fmt == fmt::kX87_80 && rm == RoundingMode::kNearestEven) {
+    // Parse directly at the target precision, including hexadecimal literals.
+    const auto bits = X87Bits::FromValue(std::strtold(restl.c_str(), nullptr));
+    const uint64_t words[] = {bits.significand, bits.sign_exponent};
+    *this = APFloat(fmt, APInt(80, words));
+    sign_ = neg;
     return;
   }
 

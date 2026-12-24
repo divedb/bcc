@@ -317,6 +317,51 @@ TEST_F(AbiParamAttrTest, UnsignedSmallIntParamCarriesZeroext) {
 // Interop level: bcc-lowered caller vs. system-compiler callee
 //===----------------------------------------------------------------------===//
 
+TEST_F(AbiParamAttrTest, LongDoubleLayoutAndCallsMatchSystemCompiler) {
+  BCC_REQUIRE_INTEROP_TOOLS();
+  const std::string types = R"(
+    struct Box { long double value; };
+    struct Row { char tag; long double value; int end; };
+    union U { long double x; int i; };
+  )";
+  const auto caller = types + R"(
+    long double values[2] = { 1.0000000000000000001L, 0x1p4000L };
+    struct Row row = { 3, 0x1p-4000L, 5 };
+    union U u = { .x = 1.5L };
+    long double bump(long double x) { return x + 0x1p-63L; }
+    struct Box relay(struct Box b) { return b; }
+    union U echo(union U v) { return v; }
+    struct Box get(struct Box b);
+    int check(int n, ...);
+    int main(void) {
+      struct Box b = { values[0] };
+      struct Box result = get(b);
+      return result.value != 0x1.0000000000000002p0L || check(1, values[1]);
+    }
+  )";
+  const auto callee = types + R"(
+    #include <stdarg.h>
+    extern long double values[2];
+    extern struct Row row;
+    extern union U u;
+    long double bump(long double x);
+    struct Box relay(struct Box b);
+    union U echo(union U v);
+    struct Box get(struct Box b) { return relay(b); }
+    int check(int n, ...) {
+      va_list ap;
+      va_start(ap, n);
+      long double z = va_arg(ap, long double);
+      va_end(ap);
+      return values[0] != 1.L + 0x1p-63L || values[1] != 0x1p4000L ||
+             z != values[1] || row.tag != 3 || row.value != 0x1p-4000L ||
+             row.end != 5 || u.x != 1.5L || echo(u).x != 1.5L ||
+             bump(1.L) != values[0];
+    }
+  )";
+  EXPECT_EQ(RunInterop(caller, callee), 0) << last_ir_;
+}
+
 TEST_F(AbiParamAttrTest, UnionRelocationsMatchSystemCompiler) {
   BCC_REQUIRE_INTEROP_TOOLS();
   const std::string types = R"(

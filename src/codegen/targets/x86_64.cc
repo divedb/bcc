@@ -39,8 +39,8 @@ void MarkScalar(ASTContext& ast, QualType t, uint64_t offset,
 }
 
 /// Recursively marks every byte covered by \p t at \p offset.
-void MarkType(ASTContext& ast, QualType t, uint64_t offset,
-              ChunkClass* bytes) {
+void MarkType(ASTContext& ast, QualType t, uint64_t offset, ChunkClass* bytes,
+              bool& has_x87) {
   const Type* canon = t.GetCanonical().GetTypePtr();
 
   if (const auto* rt = canon->As<RecordType>()) {
@@ -53,16 +53,16 @@ void MarkType(ASTContext& ast, QualType t, uint64_t offset,
       if (fd->IsBitField()) {
         // Bit-field bits are INTEGER; the psABI classifies their storage.
         if (fd->GetBitWidth() == 0) continue;
-        const uint64_t lo = layout.field_offsets_bits[i] / 8;
+        const uint64_t lo = offset + layout.field_offsets_bits[i] / 8;
         const uint64_t hi =
-            (layout.field_offsets_bits[i] + fd->GetBitWidth() + 7) / 8;
+            offset + (layout.field_offsets_bits[i] + fd->GetBitWidth() + 7) / 8;
         for (uint64_t b = lo; b < hi && b < 16; ++b) {
           bytes[b] = ChunkClass::kInteger;
         }
         continue;
       }
       MarkType(ast, fd->GetType(), offset + layout.field_offsets_bits[i] / 8,
-               bytes);
+               bytes, has_x87);
     }
     return;
   }
@@ -71,11 +71,17 @@ void MarkType(ASTContext& ast, QualType t, uint64_t offset,
     const QualType elem = at->GetElementType();
     const uint64_t elem_size = ast.GetTypeSize(elem);
     for (uint64_t i = 0; i < at->GetSize(); ++i) {
-      MarkType(ast, elem, offset + i * elem_size, bytes);
+      MarkType(ast, elem, offset + i * elem_size, bytes, has_x87);
     }
     return;
   }
 
+  if (canon == ast.LongDoubleTy().GetTypePtr()) {
+    // In a <=16-byte aggregate this occupies both eightbytes. Keep its
+    // classes separate until all overlapping union members are known.
+    has_x87 = true;
+    return;
+  }
   MarkScalar(ast, t, offset, bytes);
 }
 
@@ -121,13 +127,9 @@ bool HasUnalignedField(ASTContext& ast, QualType t, uint64_t offset) {
 /// \return false if a piece is not expressible in the IR's integer/float
 ///         types (e.g. a 3-byte tail of a packed struct) — the caller
 ///         diagnoses instead of mis-lowering.
-bool BuildPieces(ASTContext& ast, ir::IRContext& ir, QualType t,
+bool BuildPieces(ir::IRContext& ir, const ChunkClass* bytes, uint64_t size,
                  std::vector<AbiPiece>& pieces) {
-  const uint64_t size = ast.GetTypeSize(t);
   if (size == 0 || size > 16) return false;
-
-  ChunkClass bytes[16] = {};
-  MarkType(ast, t, 0, bytes);
 
   for (unsigned chunk = 0; chunk * 8 < size; ++chunk) {
     const uint64_t lo = chunk * 8;
@@ -216,7 +218,27 @@ AbiArgInfo CodeGenTypes::ArrangeArg(QualType t, bool is_return) {
   // records — §5, docs/abi/README.md). Otherwise coerced into scalar
   // pieces.
   const uint64_t size = ast_.GetTypeSize(t);
-  if (size > 16 || HasUnalignedField(ast_, t, 0)) {
+  bool memory = size > 16 || HasUnalignedField(ast_, t, 0);
+  ChunkClass bytes[16] = {};
+  bool has_x87 = false;
+  if (!memory) MarkType(ast_, t, 0, bytes, has_x87);
+  if (has_x87) {
+    // SysV §3.2.3: INTEGER wins over X87/X87UP in each eightbyte.
+    // A pure pair returns in st(0) but is passed on the stack. A mixed
+    // SSE class or an orphan X87UP forces the whole object to memory.
+    if (is_return && std::all_of(bytes, bytes + 16, [](ChunkClass c) {
+          return c == ChunkClass::kNone;
+        })) {
+      a.kind = AbiKind::kCoercePieces;
+      a.ir_type = ir_.GetX86FP80Type();
+      a.pieces.push_back({a.ir_type, 0});
+      return a;
+    }
+    memory =
+        std::find(bytes, bytes + 8, ChunkClass::kInteger) == bytes + 8 ||
+        std::find(bytes + 8, bytes + 16, ChunkClass::kInteger) == bytes + 16;
+  }
+  if (memory) {
     a.kind = is_return ? AbiKind::kSRet : AbiKind::kByVal;
     a.memory_type = Convert(t);
     a.align = ast_.GetTypeAlign(t);
@@ -225,7 +247,7 @@ AbiArgInfo CodeGenTypes::ArrangeArg(QualType t, bool is_return) {
   }
 
   a.pieces.reserve(2);
-  if (!BuildPieces(ast_, ir_, t, a.pieces)) {
+  if (!BuildPieces(ir_, bytes, size, a.pieces)) {
     a.kind = AbiKind::kUnsupported;
     a.ir_type = ir_.GetVoidType();
     return a;

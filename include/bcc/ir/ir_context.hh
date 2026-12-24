@@ -37,6 +37,7 @@ class IRContext {
   const IntegerType* GetInt64Type() const noexcept { return i64_.get(); }
   const Type* GetFloatType() const noexcept { return float_type_.get(); }
   const Type* GetDoubleType() const noexcept { return double_type_.get(); }
+  const Type* GetX86FP80Type() const noexcept { return x86_fp80_type_.get(); }
   const Type* GetPointerType() const noexcept { return ptr_type_.get(); }
 
   /// iN for N in {1, 8, 16, 32, 64}.
@@ -75,7 +76,7 @@ class IRContext {
   const ConstantInt* GetInt32(uint64_t v) { return GetInt(i32_.get(), v); }
   const ConstantInt* GetInt64(uint64_t v) { return GetInt(i64_.get(), v); }
 
-  const ConstantFP* GetFP(const Type* type, double value);
+  const ConstantFP* GetFP(const Type* type, long double value);
   const ConstantNullPtr* GetNullPtr();
   const ConstantUndef* GetUndef(const Type* type);
   const ConstantAggregateZero* GetAggregateZero(const Type* type);
@@ -109,7 +110,7 @@ class IRContext {
 
   std::unique_ptr<Type> void_type_;
   std::unique_ptr<IntegerType> i1_, i8_, i16_, i32_, i64_;
-  std::unique_ptr<Type> float_type_, double_type_, ptr_type_;
+  std::unique_ptr<Type> float_type_, double_type_, x86_fp80_type_, ptr_type_;
 
   std::map<std::pair<const Type*, uint64_t>, std::unique_ptr<ArrayType>>
       array_types_;
@@ -142,7 +143,8 @@ class IRContext {
   std::map<std::pair<const IntegerType*, uint64_t>,
            std::unique_ptr<ConstantInt>>
       int_constants_;
-  std::map<std::pair<const Type*, uint64_t>, std::unique_ptr<ConstantFP>>
+  std::map<std::tuple<const Type*, uint64_t, uint16_t>,
+           std::unique_ptr<ConstantFP>>
       fp_constants_;
   std::unique_ptr<ConstantNullPtr> null_ptr_;
   std::map<const Type*, std::unique_ptr<ConstantUndef>> undefs_;

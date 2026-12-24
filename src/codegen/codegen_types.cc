@@ -58,8 +58,10 @@ const ir::Type* CodeGenTypes::Convert(QualType t) {
           result = ir_.GetFloatType();
           break;
         case BuiltinTypeKind::kDouble:
-        case BuiltinTypeKind::kLongDouble:  // documented deviation
           result = ir_.GetDoubleType();
+          break;
+        case BuiltinTypeKind::kLongDouble:
+          result = ir_.GetX86FP80Type();
           break;
         default:
           result = ir_.GetIntType(

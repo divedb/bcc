@@ -11,7 +11,7 @@ namespace bcc::codegen {
 ///        psABI level (§3.2.3; the exact clauses are cited in
 ///        docs/abi/README.md).
 enum class AbiKind {
-  /// Register-sized scalar (int/long/pointer/float/double): passed as its
+  /// Scalar (including x86_fp80): passed as its
   /// IR type, no attributes.
   kDirect,
   /// Sub-register integer (i8/i16): carries `signext` (LLVM inserts the
@@ -21,7 +21,8 @@ enum class AbiKind {
   /// Unsigned sub-register integer and `_Bool`: carries `zeroext`.
   kExtendUnsigned,
   /// Aggregate of at most two eightbytes, all pieces expressible as
-  /// i8/i16/i32/i64/float/double: rewritten ("coerced") into one scalar
+  /// i8/i16/i32/i64/float/double (or x86_fp80 for a pure x87 return).
+  /// Rewritten ("coerced") into one scalar
   /// IR parameter per piece — e.g. `struct {int,int}` becomes `i64`,
   /// `struct {long,float}` becomes `(i64, float)`.
   kCoercePieces,
@@ -56,6 +57,7 @@ inline uint64_t AbiTypeByteSize(const ir::Type* t) {
   }
   if (t->IsFloat()) return 4;
   if (t->IsDouble()) return 8;
+  if (t->IsX86FP80()) return 16;
   return 1;  // unreachable for pieces
 }
 

@@ -1,5 +1,7 @@
 #include "bcc/ast/ast_dumper.hh"
 
+#include <limits>
+
 #include "bcc/ast/decl.hh"
 #include "bcc/ast/expr.hh"
 #include "bcc/ast/stmt.hh"
@@ -220,7 +222,14 @@ void ASTDumper::DumpStmt(const Stmt* s, unsigned depth) {
     }
     case StmtClass::kFloatingLiteral: {
       print_expr_header("FloatingLiteral");
-      os_ << " " << static_cast<const FloatingLiteral*>(s)->GetValue() << "\n";
+      const auto* literal = static_cast<const FloatingLiteral*>(s);
+      const auto precision = os_.precision();
+      if (literal->GetType()->AsCanonical<BuiltinType>()->GetKind() ==
+          BuiltinTypeKind::kLongDouble) {
+        os_.precision(std::numeric_limits<long double>::max_digits10);
+      }
+      os_ << " " << literal->GetValue() << "\n";
+      os_.precision(precision);
       return;
     }
     case StmtClass::kCharacterLiteral: {

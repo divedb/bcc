@@ -102,32 +102,32 @@ const Constant* FoldBinOp(Opcode op, const Value* lhs, const Value* rhs,
   if (cf1 != nullptr && cf2 != nullptr && cf1->GetType() == cf2->GetType() &&
       IsFPTy(cf1->GetType())) {
     const Type* ty = cf1->GetType();
-    if (ty->IsFloat()) {
-      const float fa = static_cast<float>(cf1->GetValue());
-      const float fb = static_cast<float>(cf2->GetValue());
-      float fr = 0.0f;
+    auto fold = [&]<typename T>() -> const Constant* {
+      const T a = static_cast<T>(cf1->GetValue());
+      const T b = static_cast<T>(cf2->GetValue());
+      T result;
       switch (op) {
-        case Opcode::kFAdd: fr = fa + fb; break;
-        case Opcode::kFSub: fr = fa - fb; break;
-        case Opcode::kFMul: fr = fa * fb; break;
-        case Opcode::kFDiv: fr = fa / fb; break;
-        default: return nullptr;
+        case Opcode::kFAdd:
+          result = a + b;
+          break;
+        case Opcode::kFSub:
+          result = a - b;
+          break;
+        case Opcode::kFMul:
+          result = a * b;
+          break;
+        case Opcode::kFDiv:
+          result = a / b;
+          break;
+        default:
+          return nullptr;
       }
-      if (std::isnan(fr)) return nullptr;  // R3: NaN payload not portable
-      return ctx.GetFP(ty, static_cast<double>(fr));
-    }
-    const double da = cf1->GetValue();
-    const double db = cf2->GetValue();
-    double dr = 0.0;
-    switch (op) {
-      case Opcode::kFAdd: dr = da + db; break;
-      case Opcode::kFSub: dr = da - db; break;
-      case Opcode::kFMul: dr = da * db; break;
-      case Opcode::kFDiv: dr = da / db; break;
-      default: return nullptr;
-    }
-    if (std::isnan(dr)) return nullptr;
-    return ctx.GetFP(ty, dr);
+      if (std::isnan(result)) return nullptr;
+      return ctx.GetFP(ty, result);
+    };
+    if (ty->IsFloat()) return fold.operator()<float>();
+    if (ty->IsDouble()) return fold.operator()<double>();
+    return fold.operator()<long double>();
   }
 
   return nullptr;
@@ -195,11 +195,9 @@ const Constant* FoldFCmp(CmpPredicate pred, const Value* lhs,
       !IsFPTy(cf1->GetType())) {
     return nullptr;
   }
-  // IEEE comparisons over the exact double representation (float
-  // constants are held exactly): NaN makes ordered predicates false and
-  // `une` true — exactly the semantics C++ doubles give.
-  const double a = cf1->GetValue();
-  const double b = cf2->GetValue();
+  // All supported formats widen exactly to the host's extended precision.
+  const long double a = cf1->GetValue();
+  const long double b = cf2->GetValue();
   switch (pred) {
     case CmpPredicate::kOEQ: return ctx.GetInt1(a == b);
     case CmpPredicate::kUNE: return ctx.GetInt1(a != b);
@@ -236,16 +234,10 @@ const Constant* FoldCast(Opcode op, const Value* v, const Type* dest,
       case Opcode::kSExt:
         return ctx.GetInt(dest->As<IntegerType>(),
                           Sext(a, w) & MaskOf(dest->As<IntegerType>()->GetBits()));
-      case Opcode::kSIToFP: {
-        double r = static_cast<double>(static_cast<int64_t>(Sext(a, w)));
-        if (dest->IsFloat()) r = static_cast<double>(static_cast<float>(r));
-        return ctx.GetFP(dest, r);
-      }
-      case Opcode::kUIToFP: {
-        double r = static_cast<double>(a);
-        if (dest->IsFloat()) r = static_cast<double>(static_cast<float>(r));
-        return ctx.GetFP(dest, r);
-      }
+      case Opcode::kSIToFP:
+        return ctx.GetFP(dest, static_cast<int64_t>(Sext(a, w)));
+      case Opcode::kUIToFP:
+        return ctx.GetFP(dest, a);
       default:
         return nullptr;
     }
@@ -253,26 +245,24 @@ const Constant* FoldCast(Opcode op, const Value* v, const Type* dest,
 
   const auto* cf = v->As<ConstantFP>();
   if (cf != nullptr && IsFPTy(cf->GetType())) {
-    const double d = cf->GetValue();
+    const long double d = cf->GetValue();
     switch (op) {
       case Opcode::kFPTrunc: {
-        // Exact representability only: round-trip double→float→double.
         if (std::isnan(d)) return nullptr;
-        const float f = static_cast<float>(d);
-        if (static_cast<double>(f) != d) return nullptr;
-        return ctx.GetFP(dest, static_cast<double>(f));
+        const auto* rounded = ctx.GetFP(dest, d);
+        return rounded->GetValue() == d ? rounded : nullptr;
       }
       case Opcode::kFPExt:
         if (std::isnan(d)) return nullptr;
-        return ctx.GetFP(dest, d);  // float ⊂ double: always exact
+        return ctx.GetFP(dest, d);
       case Opcode::kFPToSI:
       case Opcode::kFPToUI: {
         if (std::isnan(d) || std::isinf(d)) return ctx.GetUndef(dest);
-        const double t = std::trunc(d);
+        const long double t = std::trunc(d);
         const unsigned bits = dest->As<IntegerType>()->GetBits();
-        const double limit = std::ldexp(1.0, op == Opcode::kFPToSI
-                                                ? static_cast<int>(bits - 1)
-                                                : static_cast<int>(bits));
+        const long double limit =
+            std::ldexp(1.0L, op == Opcode::kFPToSI ? static_cast<int>(bits - 1)
+                                                   : static_cast<int>(bits));
         if (op == Opcode::kFPToSI) {
           if (!(t >= -limit && t < limit)) return ctx.GetUndef(dest);
           return ctx.GetInt(dest->As<IntegerType>(),

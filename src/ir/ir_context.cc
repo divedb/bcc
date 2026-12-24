@@ -1,7 +1,8 @@
 #include "bcc/ir/ir_context.hh"
 
-#include <bit>
 #include <cassert>
+
+#include "bcc/support/x87.hh"
 
 namespace bcc::ir {
 
@@ -25,6 +26,7 @@ IRContext::IRContext()
       i64_(std::make_unique<IntegerType>(64)),
       float_type_(std::make_unique<SimpleType>(TypeKind::kFloat)),
       double_type_(std::make_unique<SimpleType>(TypeKind::kDouble)),
+      x86_fp80_type_(std::make_unique<SimpleType>(TypeKind::kX86FP80)),
       ptr_type_(std::make_unique<SimpleType>(TypeKind::kPointer)) {}
 
 IRContext::~IRContext() { DropConstantReferences(); }
@@ -107,8 +109,12 @@ const ConstantInt* IRContext::GetInt(const IntegerType* type,
   return slot.get();
 }
 
-const ConstantFP* IRContext::GetFP(const Type* type, double value) {
-  auto& slot = fp_constants_[{type, std::bit_cast<uint64_t>(value)}];
+const ConstantFP* IRContext::GetFP(const Type* type, long double value) {
+  assert(type->IsFloatingPoint());
+  if (type->IsFloat()) value = static_cast<float>(value);
+  if (type->IsDouble()) value = static_cast<double>(value);
+  const auto bits = X87Bits::FromValue(value);
+  auto& slot = fp_constants_[{type, bits.significand, bits.sign_exponent}];
   if (!slot) slot = std::make_unique<ConstantFP>(type, value);
   return slot.get();
 }

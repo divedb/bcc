@@ -391,7 +391,7 @@ ExprResult Sema::ActOnNumericConstant(const Token& tok) {
     QualType type = ctx_.DoubleTy();
     if (value.Value().GetFormat() == fmt::kFloat) type = ctx_.FloatTy();
     if (literal.IsLong()) type = ctx_.LongDoubleTy();
-    return ctx_.New<FloatingLiteral>(value.Value().ToDouble(), type,
+    return ctx_.New<FloatingLiteral>(value.Value().ToLongDouble(), type,
                                      tok.GetLocation());
   }
 

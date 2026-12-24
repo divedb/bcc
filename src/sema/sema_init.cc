@@ -63,15 +63,38 @@ bool IsConstantInitializer(const Sema& sema, const Expr* e) {
              HasConstantAddress(sema, inner);
     case StmtClass::kUnaryOperator: {
       const auto* uo = inner->As<UnaryOperator>();
+      if (uo->GetSubExpr()->GetType()->IsFloatingType() &&
+          (uo->GetOpcode() == UnaryOperatorKind::kPlus ||
+           uo->GetOpcode() == UnaryOperatorKind::kMinus)) {
+        return IsConstantInitializer(sema, uo->GetSubExpr());
+      }
       return uo->GetOpcode() == UnaryOperatorKind::kAddrOf &&
              HasConstantAddress(sema, uo->GetSubExpr());
     }
     case StmtClass::kCStyleCastExpr:
       return IsConstantInitializer(
           sema, static_cast<const CStyleCastExpr*>(inner)->GetSubExpr());
+    case StmtClass::kConditionalOperator: {
+      const auto* co = inner->As<ConditionalOperator>();
+      auto condition = sema.EvaluateICE(co->GetCond());
+      return co->GetType()->IsFloatingType() && condition &&
+             IsConstantInitializer(sema, condition->value ? co->GetTrueExpr()
+                                                          : co->GetFalseExpr());
+    }
     case StmtClass::kBinaryOperator: {
+      const auto* bo = inner->As<BinaryOperator>();
+      // Floating arithmetic is valid in an initializer even though it
+      // does not qualify as an integer constant expression (C17 6.6).
+      if (bo->GetLHS()->GetType()->IsFloatingType() &&
+          (bo->IsComparisonOp() ||
+           bo->GetOpcode() == BinaryOperatorKind::kAdd ||
+           bo->GetOpcode() == BinaryOperatorKind::kSub ||
+           bo->GetOpcode() == BinaryOperatorKind::kMul ||
+           bo->GetOpcode() == BinaryOperatorKind::kDiv)) {
+        return IsConstantInitializer(sema, bo->GetLHS()) &&
+               IsConstantInitializer(sema, bo->GetRHS());
+      }
       // Address constant plus/minus an integer constant (C11 6.6p7).
-      const auto* bo = static_cast<const BinaryOperator*>(inner);
       if (bo->GetOpcode() != BinaryOperatorKind::kAdd &&
           bo->GetOpcode() != BinaryOperatorKind::kSub) {
         return false;

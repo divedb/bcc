@@ -15,9 +15,8 @@ class IRContext;
 ///    every rewrite valid under wraparound, R2);
 ///  - division by zero, INT_MIN / -1 and out-of-range shifts fold to
 ///    `undef` (the source is UB; R5);
-///  - FP computes in the operand's precision (float ops in float, double
-///    in double — E2); a NaN result never folds (payload is not
-///    portable, R3);
+///  - FP computes in the operand's precision (binary32, binary64 or x87).
+///    A NaN result never folds (payload is not portable, R3).
 ///  - `and X, undef` → 0 and `or X, undef` → all-ones are the only undef
 ///    folds; anything else with an undef operand returns nullptr;
 ///  - comparisons fold on two constants (fcmp uses IEEE semantics, so a
