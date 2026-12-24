@@ -204,6 +204,9 @@ class Sema {
                            SourceLocation rparen, Expr* operand);
   ExprResult ActOnCompoundLiteral(SourceLocation lparen, QualType type,
                                   SourceLocation rparen, Expr* init);
+  ExprResult StartOffsetOf(QualType type, SourceLocation loc,
+                           const IdentifierInfo* name, SourceLocation member_loc);
+  ExprResult ActOnOffsetOf(Expr* designator, SourceRange range);
   ExprResult ActOnSizeofAlignof(SourceLocation op_loc, bool is_sizeof,
                                 QualType type, Expr* operand,
                                 SourceRange range);
@@ -332,6 +335,9 @@ class Sema {
   //===--------------------------------------------------------------------===//
 
   friend class LookupChains;
+
+  OffsetOfExpr* BuildOffsetOf(const Expr* designator, SourceRange range,
+                              QualType result_type);
 
   /// \brief Registers \p d in the ordinary namespace of scope \p s.
   void PushOrdinaryDecl(Scope* s, NamedDecl* d);

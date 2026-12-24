@@ -376,10 +376,14 @@ TEST_F(ParserTest, GnuAttributeMalformedRecovers) {
 //===----------------------------------------------------------------------===//
 
 TEST_F(ParserTest, GnuPackedLayout) {
-  // Unpacked {char, int} is 8 (x at 4 + tail padding); packed is 5 —
-  // which uniquely implies x sits at offset 1.
-  Parse("struct __attribute__((packed)) P { char c; int x; };"
-        "_Static_assert(sizeof(struct P) == 5, \"packed size\");");
+  Parse(R"(
+    #include <stddef.h>
+    struct __attribute__((packed)) P { char c; int x; };
+    struct A { char c; int x __attribute__((aligned(16))); };
+    _Static_assert(sizeof(struct P) == 5, "packed size");
+    _Static_assert(offsetof(struct P, x) == 1, "packed offset");
+    _Static_assert(offsetof(struct A, x) == 16, "aligned offset");
+  )");
   EXPECT_EQ(NumErrors(), 0u);
   EXPECT_EQ(NumWarnings(), 0u);
 }

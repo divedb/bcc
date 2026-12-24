@@ -46,6 +46,7 @@ enum class StmtClass : uint8_t {
   kImplicitCastExpr,
   kCStyleCastExpr,
   kSizeOfAlignOfExpr,
+  kOffsetOfExpr,
   kCompoundLiteralExpr,
   kInitListExpr,
   kDesignatedInitExpr,

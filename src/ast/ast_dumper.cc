@@ -327,6 +327,14 @@ void ASTDumper::DumpStmt(const Stmt* s, unsigned depth) {
       DumpStmt(ce->GetSubExpr(), depth + 1);
       return;
     }
+    case StmtClass::kOffsetOfExpr: {
+      const auto* offset = s->As<OffsetOfExpr>();
+      print_expr_header("OffsetOfExpr");
+      if (offset->IsConstant()) os_ << " " << offset->GetConstantOffset();
+      os_ << "\n";
+      DumpStmt(offset->GetDesignator(), depth + 1);
+      return;
+    }
     case StmtClass::kSizeOfAlignOfExpr: {
       const auto* se = static_cast<const SizeOfAlignOfExpr*>(s);
       print_expr_header(se->IsSizeOf() ? "SizeOfExpr" : "AlignOfExpr");

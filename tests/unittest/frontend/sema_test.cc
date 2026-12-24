@@ -445,12 +445,63 @@ TEST_F(SemaTest, StaticSubobjectAddressesAreConstant) {
   EXPECT_EQ(NumErrors(), 0u);
 }
 
-// An address initializer can use a symbolic GEP. A static assertion still
-// needs the front end to compute a concrete byte offset as an integer.
-TEST_F(SemaTest, OffsetofNotYetAnIntegerConstantExpression) {
-  Parse("#include <stddef.h>\n"
-        "struct P { char c; int x; };"
-        "_Static_assert(offsetof(struct P, x) == 4, \"offsetof\");");
+TEST_F(SemaTest, OffsetofIsAnIntegerConstantExpression) {
+  Parse(R"(
+    #include <stddef.h>
+    struct P { char c; int x; };
+    enum { Off = offsetof(struct P, x) };
+    int a[Off];
+    _Static_assert(Off == 4, "member offset");
+    _Static_assert(sizeof(a) == 16, "array bound");
+    _Static_assert(((size_t)&(((struct P*)0)->x)) == Off, "legacy idiom");
+    _Static_assert(_Generic(offsetof(struct P, x), size_t: 1, default: 0),
+                   "result type");
+  )");
+  EXPECT_EQ(NumErrors(), 0u);
+}
+
+TEST_F(SemaTest, OffsetofNestedDesignators) {
+  Parse(R"(
+    #include <stddef.h>
+    typedef struct { char c; int x; } Item;
+    struct Table { char tag; Item rows[3][4]; };
+    union U { int x; double y; };
+    struct Outer { char c; union { int i; double d; }; };
+    struct Flex { char c; int data[]; };
+    _Static_assert(offsetof(struct Table, rows[1][1 + 1].x) == 56, "stride");
+    _Static_assert(__builtin_offsetof(union U, y) == 0, "union");
+    _Static_assert(offsetof(struct Outer, i) == 8, "anonymous union");
+    _Static_assert(offsetof(struct Flex, data) == 4, "flexible array");
+  )");
+  EXPECT_EQ(NumErrors(), 0u);
+}
+
+TEST_F(SemaTest, OffsetofRejectsInvalidDesignators) {
+  Parse("struct P { int x; }; int n = __builtin_offsetof(struct P, y);");
+  EXPECT_TRUE(HasDiag(diag::err_no_member));
+  Parse("struct P { int x:3; }; int n = __builtin_offsetof(struct P, x);");
+  EXPECT_TRUE(HasDiag(diag::err_typecheck_addrof_bitfield));
+  Parse("struct P { int *p; }; int n = __builtin_offsetof(struct P, p[2]);");
+  EXPECT_TRUE(HasDiag(diag::err_offsetof_invalid_designator));
+  Parse("struct P; int n = __builtin_offsetof(struct P, x);");
+  EXPECT_TRUE(HasDiag(diag::err_typecheck_incomplete_tag));
+}
+
+TEST_F(SemaTest, OffsetofDistinguishesRuntimeValuesAndFalseAssertions) {
+  Parse(R"(
+    struct P { char c; int x[3]; };
+    _Static_assert(__builtin_offsetof(struct P, x) == 1, "wrong offset");
+  )");
+  EXPECT_TRUE(HasDiag(diag::err_static_assert_failed));
+  Parse(R"(
+    struct P { int x[3]; }; int i;
+    _Static_assert(__builtin_offsetof(struct P, x[i]) == 0, "dynamic");
+  )");
+  EXPECT_TRUE(HasDiag(diag::err_static_assert_expression_is_not_constant));
+  Parse(R"(
+    struct P { int x; } p;
+    _Static_assert((unsigned long)&p.x == 0, "symbol address");
+  )");
   EXPECT_TRUE(HasDiag(diag::err_static_assert_expression_is_not_constant));
 }
 

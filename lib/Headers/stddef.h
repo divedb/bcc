@@ -63,7 +63,7 @@ typedef unsigned int wint_t;
 
 #if defined(__BCC_STDDEF_ALL)
 
-#define offsetof(type, member) ((size_t)&(((type*)0)->member))
+#define offsetof(type, member) __builtin_offsetof(type, member)
 
 /* C11: a type whose alignment is at least as strict as that of every
  * fundamental type. */

@@ -58,6 +58,11 @@ std::optional<int64_t> ConstantEmitter::FoldInt(const Expr* e) {
           e->GetType());
     case StmtClass::kCharacterLiteral:
       return static_cast<int64_t>(e->As<CharacterLiteral>()->GetValue());
+    case StmtClass::kOffsetOfExpr: {
+      const auto* offset = e->As<OffsetOfExpr>();
+      if (!offset->IsConstant()) return std::nullopt;
+      return static_cast<int64_t>(offset->GetConstantOffset());
+    }
     case StmtClass::kSizeOfAlignOfExpr:
       return static_cast<int64_t>(e->As<SizeOfAlignOfExpr>()->GetValue());
     case StmtClass::kDeclRefExpr: {

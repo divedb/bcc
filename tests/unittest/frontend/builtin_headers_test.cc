@@ -4,9 +4,7 @@
 // must provide for bcc's x86-64 SysV target.
 //
 // Type assertions query the typedef declarations themselves (TypeOf on the
-// typedef name yields its underlying type); file-scope variables obey C's
-// constant-initializer rule, so non-constant expressions (offsetof) are
-// exercised inside function bodies.
+// typedef name yields its underlying type).
 
 #ifdef BCC_BUILTIN_HEADERS_DIR
 

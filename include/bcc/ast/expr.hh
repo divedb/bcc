@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "bcc/ast/stmt.hh"
@@ -480,6 +481,37 @@ class CStyleCastExpr final : public CastExpr {
   static bool ClassOf(const Stmt* s) noexcept {
     return s->GetStmtClass() == StmtClass::kCStyleCastExpr;
   }
+};
+
+/// Byte offset of a subobject. Only nonconstant array indices need runtime
+/// evaluation. Each contributes its value times the element size in bytes.
+class OffsetOfExpr final : public Expr {
+ public:
+  struct Index {
+    const Expr* expr;
+    uint64_t stride;
+  };
+
+  OffsetOfExpr(QualType type, SourceRange range, const Expr* designator,
+               uint64_t offset, std::vector<Index> indices)
+      : Expr(StmtClass::kOffsetOfExpr, type, ValueKind::kRValue, range),
+        designator_(designator),
+        offset_(offset),
+        indices_(std::move(indices)) {}
+
+  const Expr* GetDesignator() const noexcept { return designator_; }
+  uint64_t GetConstantOffset() const noexcept { return offset_; }
+  const std::vector<Index>& GetIndices() const noexcept { return indices_; }
+  bool IsConstant() const noexcept { return indices_.empty(); }
+
+  static bool ClassOf(const Stmt* s) noexcept {
+    return s->GetStmtClass() == StmtClass::kOffsetOfExpr;
+  }
+
+ private:
+  const Expr* designator_;
+  uint64_t offset_;
+  std::vector<Index> indices_;
 };
 
 /// `sizeof expr`, `sizeof(T)`, `_Alignof(T)`. Value is computed by Sema at

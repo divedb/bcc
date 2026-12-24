@@ -122,10 +122,9 @@ MMIO / sig_atomic_t 场景语义错误。
 参见 [ConstantExpr 的唯一化与替换](ir/design/value-user-use.md) 和
 `CodeGenTest.StaticAddressExpressions`。
 
-- 仍需在前端常量求值器中计算成员的具体字节偏移，使
-  `_Static_assert(offsetof(struct P, x) == 4, "...")` 能作为整数常量表达式求值。
-  参见 `SemaTest.OffsetofNotYetAnIntegerConstantExpression` 和
-  `docs/design/attribute.md` §4.5。
+- 已支持 `offsetof` 的整数常量求值，包含嵌套成员和常量数组下标。
+  参见 `SemaTest.OffsetofIsAnIntegerConstantExpression` 和
+  [布局断言](docs/design/attribute.md)。
 - 连带问题:union 固定降成 `{[size x i8]}`,含指针成员的常量初始化
   (`union u = { .p = &x };`)序列化不了 relocation(`constant_emitter.cc`
   头部注释已列)。修法:union 存储类型按初始化器选成员类型(参考 Clang
@@ -284,7 +283,7 @@ definition 已由两遍 emit 解决,`common` 非必需 → 低优先级。
 2. **P0**:atomic(load/store 标志 + atomicrmw/cmpxchg/fence + stdatomic.h)
 3. **崩溃 C1–C3**:三处 pragma 段错误(先 ASan 定根因;阻塞 lexer 回归
    套件与 pp 回归第 184 号起的用例)
-4. **P1**: 补齐 `offsetof` 的整数常量求值和 union 初始化器中的地址重定位
+4. **P1**: 补齐 union 初始化器中的地址重定位
 4. **P1**:`va_arg`(intrinsics 机制 + kVAArg 指令,变参函数定义)
 5. **P1**:`_Thread_local`(parser + IR 两头补)
 6. **P1**:VLA(动态 alloca + stacksave/restore;或先声明 `__STDC_NO_VLA__`)

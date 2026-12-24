@@ -276,7 +276,9 @@ class Parser {
 
   ExprResult ParseCastExpression(bool is_unary_context);
   ExprResult ParseRHSOfBinaryExpression(ExprResult lhs, int min_prec);
-  ExprResult ParsePostfixExpressionSuffix(ExprResult lhs);
+  ExprResult ParsePostfixExpressionSuffix(ExprResult lhs,
+                                          bool designator_only = false);
+  ExprResult ParseBuiltinOffsetOf(SourceLocation loc);
   ExprResult ParseSizeofAlignofExpression();
   ExprResult ParseGenericSelectionExpression();
   ExprResult ParseStringLiteralExpression();

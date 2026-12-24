@@ -205,6 +205,10 @@ ExprResult Parser::ParseCastExpression(bool is_unary_context) {
     case TokenKind::kIdentifier: {
       const IdentifierInfo* name = tok_.GetIdentifierInfo();
       SourceLocation loc = ConsumeToken();
+      if (name->GetName() == "__builtin_offsetof") {
+        res = ParseBuiltinOffsetOf(loc);
+        break;
+      }
       bool is_callee = TokIs(TokenKind::kLParen);
       res = sema_.ActOnIdExpression(sema_.GetCurScope(), name, loc,
                                     is_callee);
@@ -283,8 +287,12 @@ ExprResult Parser::ParseCastExpression(bool is_unary_context) {
 // Postfix suffixes: call, index, member, post-inc/dec.
 //===----------------------------------------------------------------------===//
 
-ExprResult Parser::ParsePostfixExpressionSuffix(ExprResult lhs) {
+ExprResult Parser::ParsePostfixExpressionSuffix(ExprResult lhs,
+                                                bool designator_only) {
   for (;;) {
+    if (designator_only && !TokIs(TokenKind::kPeriod) &&
+        !TokIs(TokenKind::kLSquare))
+      return lhs;
     switch (tok_.GetKind()) {
       case TokenKind::kLSquare: {
         BalancedDelimiterTracker brackets(*this, TokenKind::kLSquare);
@@ -405,6 +413,31 @@ ExprResult Parser::ParseParenExpression(ParenParseOption& parse_kind,
 //===----------------------------------------------------------------------===//
 // sizeof / _Alignof.
 //===----------------------------------------------------------------------===//
+
+ExprResult Parser::ParseBuiltinOffsetOf(SourceLocation loc) {
+  BalancedDelimiterTracker parens(*this, TokenKind::kLParen);
+  if (parens.ConsumeOpen()) {
+    Diag(tok_, diag::err_expected) << "'('";
+    return ExprResult::MakeInvalid();
+  }
+  QualType type = ParseTypeName();
+  if (type.IsNull() ||
+      ExpectAndConsume(TokenKind::kComma, diag::err_expected, "','")) {
+    SkipUntil({TokenKind::kRParen});
+    return ExprResult::MakeInvalid();
+  }
+  if (!TokIs(TokenKind::kIdentifier)) {
+    Diag(tok_, diag::err_expected_ident);
+    SkipUntil({TokenKind::kRParen});
+    return ExprResult::MakeInvalid();
+  }
+  const IdentifierInfo* name = tok_.GetIdentifierInfo();
+  SourceLocation member_loc = ConsumeToken();
+  auto first = sema_.StartOffsetOf(type, loc, name, member_loc);
+  auto path = ParsePostfixExpressionSuffix(first, /*designator_only=*/true);
+  if (parens.ConsumeClose() || path.IsInvalid()) return ExprResult::MakeInvalid();
+  return sema_.ActOnOffsetOf(path.Get(), {loc, parens.GetCloseLocation()});
+}
 
 ExprResult Parser::ParseSizeofAlignofExpression() {
   bool is_sizeof = TokIs(TokenKind::kSizeof);

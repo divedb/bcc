@@ -1316,6 +1316,16 @@ ExprResult Sema::ActOnCastExpr(SourceLocation lparen, QualType type,
       from->IsIntegerType()) {
     kind = CastKind::kNullToPointer;
   }
+  // Also recognize the traditional ((size_t)&((T*)0)->field) spelling.
+  if (kind == CastKind::kPointerToIntegral &&
+      type.GetCanonical() == ctx_.SizeTy()) {
+    const auto* addr = operand->IgnoreParens()->As<UnaryOperator>();
+    if (addr && addr->GetOpcode() == UnaryOperatorKind::kAddrOf) {
+      if (auto* offset = BuildOffsetOf(addr->GetSubExpr(),
+                                      {lparen, operand->GetEndLoc()}, type))
+        return offset;
+    }
+  }
   return ctx_.New<CStyleCastExpr>(kind, operand, type, lparen);
 }
 
@@ -1330,6 +1340,29 @@ ExprResult Sema::ActOnCompoundLiteral(SourceLocation lparen, QualType type,
 
   return ctx_.New<CompoundLiteralExpr>(type, checked.Get(), is_file_scope,
                                        lparen);
+}
+
+ExprResult Sema::StartOffsetOf(QualType type, SourceLocation loc,
+                               const IdentifierInfo* name,
+                               SourceLocation member_loc) {
+  // Reuse member lookup, including anonymous struct/union paths. This
+  // synthetic base is never evaluated or emitted as a pointer.
+  auto* zero = ctx_.New<IntegerLiteral>(0, ctx_.IntTy(), loc);
+  auto* base = ctx_.New<CStyleCastExpr>(CastKind::kNullToPointer, zero,
+                                       ctx_.GetPointerType(type), loc);
+  return ActOnMemberAccess(base, loc, true, name, member_loc);
+}
+
+ExprResult Sema::ActOnOffsetOf(Expr* designator, SourceRange range) {
+  if (auto* member = designator->As<MemberExpr>();
+      member && member->GetMember()->IsBitField()) {
+    Diag(designator->GetEndLoc(), diag::err_typecheck_addrof_bitfield);
+    return ExprError();
+  }
+  if (auto* offset = BuildOffsetOf(designator, range, ctx_.SizeTy()))
+    return offset;
+  Diag(designator->GetEndLoc(), diag::err_offsetof_invalid_designator);
+  return ExprError();
 }
 
 ExprResult Sema::ActOnSizeofAlignof(SourceLocation op_loc, bool is_sizeof,

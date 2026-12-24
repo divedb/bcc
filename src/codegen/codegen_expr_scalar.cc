@@ -183,6 +183,19 @@ const ir::Value* CodeGenFunction::EmitScalarExpr(const Expr* e) {
       if (t->IsFloat()) v = static_cast<float>(v);
       return Ir().GetFP(t, v);
     }
+    case StmtClass::kOffsetOfExpr: {
+      const auto* offset = e->As<OffsetOfExpr>();
+      const ir::Value* result = Ir().GetInt64(offset->GetConstantOffset());
+      for (const auto& index : offset->GetIndices()) {
+        const auto* i = EmitIndexAsI64(EmitScalarExpr(index.expr),
+                                       index.expr->GetType());
+        const auto* delta = builder_.CreateFoldedBinOp(
+            ir::Opcode::kMul, i, Ir().GetInt64(index.stride), "offset.index");
+        result = builder_.CreateFoldedBinOp(ir::Opcode::kAdd, result, delta,
+                                           "offset");
+      }
+      return result;
+    }
     case StmtClass::kSizeOfAlignOfExpr:
       return Ir().GetInt(ConvertType(e->GetType())->As<ir::IntegerType>(),
                          e->As<SizeOfAlignOfExpr>()->GetValue());

@@ -1,5 +1,7 @@
 #include "bcc/sema/sema.hh"
 
+#include <algorithm>
+
 namespace bcc {
 
 namespace {
@@ -17,6 +19,52 @@ int64_t Truncate(int64_t value, uint64_t width, bool is_unsigned) {
 }
 
 }  // namespace
+
+OffsetOfExpr* Sema::BuildOffsetOf(const Expr* designator, SourceRange range,
+                                  QualType result_type) {
+  uint64_t offset = 0;
+  std::vector<OffsetOfExpr::Index> indices;
+  const Expr* current = designator;
+  // Walk inward until the first member access. An intervening pointer
+  // load would depend on object contents, so accept only true arrays.
+  for (;;) {
+    current = current->IgnoreParens();
+    if (const auto* sub = current->As<ArraySubscriptExpr>()) {
+      const auto* decay = sub->GetBase()->IgnoreParens()->As<ImplicitCastExpr>();
+      if (!decay || decay->GetCastKind() != CastKind::kArrayToPointerDecay)
+        return nullptr;
+      uint64_t stride = ctx_.GetTypeSize(sub->GetType());
+      if (auto index = EvaluateICE(sub->GetIdx()))
+        offset += static_cast<uint64_t>(index->value) * stride;
+      else
+        indices.push_back({sub->GetIdx(), stride});
+      current = decay->GetSubExpr();
+      continue;
+    }
+
+    const auto* member = current->As<MemberExpr>();
+    if (!member || member->GetMember()->IsBitField()) return nullptr;
+    current = member->GetBase()->IgnoreParens();
+    QualType type = current->GetType();
+    if (member->IsArrow()) {
+      const auto* base = current->As<CastExpr>();
+      if (!base || base->GetCastKind() != CastKind::kNullToPointer)
+        return nullptr;
+      type = type->GetPointeeType();
+    }
+    const auto* record = type->AsCanonical<RecordType>()->GetDecl();
+    const auto& fields = record->GetFields();
+    auto it = std::find(fields.begin(), fields.end(), member->GetMember());
+    if (it == fields.end()) return nullptr;
+    const auto& layout = ctx_.GetRecordLayout(record);
+    offset += layout.field_offsets_bits[it - fields.begin()] / 8;
+    if (member->IsArrow()) break;
+  }
+
+  std::reverse(indices.begin(), indices.end());
+  return ctx_.New<OffsetOfExpr>(result_type, range, designator, offset,
+                                std::move(indices));
+}
 
 std::optional<ICEValue> Sema::EvaluateICE(const Expr* e) const {
   if (!e || e->ContainsErrors()) return std::nullopt;
@@ -37,6 +85,11 @@ std::optional<ICEValue> Sema::EvaluateICE(const Expr* e) const {
                                    ->GetValue()));
     case StmtClass::kCharacterLiteral:
       return wrap(static_cast<const CharacterLiteral*>(e)->GetValue());
+    case StmtClass::kOffsetOfExpr: {
+      const auto* offset = e->As<OffsetOfExpr>();
+      if (!offset->IsConstant()) return std::nullopt;
+      return wrap(static_cast<int64_t>(offset->GetConstantOffset()));
+    }
     case StmtClass::kSizeOfAlignOfExpr:
       return wrap(static_cast<int64_t>(
           static_cast<const SizeOfAlignOfExpr*>(e)->GetValue()));

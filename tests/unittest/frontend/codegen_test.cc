@@ -33,6 +33,22 @@ class CodeGenTest : public FrontendTest {
   std::unique_ptr<ir::Module> module_;
 };
 
+TEST_F(CodeGenTest, OffsetofFoldsStaticOffsetsAndScalesRuntimeIndices) {
+  std::string ir = EmitIR(R"(
+    #include <stddef.h>
+    struct Item { char c; int x; };
+    struct A { char tag; struct Item s[4]; };
+    size_t n = offsetof(struct A, s[1].x) + 2;
+    size_t offset(int i) { return offsetof(struct A, s[i].x); }
+  )");
+  EXPECT_TRUE(Contains(ir, "@n = global i64 18"));
+  EXPECT_TRUE(Contains(ir, "mul i64 %idxprom, 8"));
+  EXPECT_TRUE(Contains(ir, "add i64 8, %offset.index"));
+  EXPECT_FALSE(Contains(ir, "ptrtoint"));
+  EXPECT_FALSE(Contains(ir, "getelementptr"));
+  EXPECT_TRUE(ir::VerifyModule(*module_).empty());
+}
+
 TEST_F(CodeGenTest, StaticAddressExpressions) {
   std::string ir = EmitIR(R"(
     int a[8];

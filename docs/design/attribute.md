@@ -247,14 +247,17 @@ uint64_t field_align_bits = field_packed ? 8  // 1 字节
   类型自然对齐的字段偏移,packed IR 结构体 + 既有的显式 `[N x i8]`
   填充字段使字节偏移精确复现;成员访问的 load/store `align` 降为
   1(字段自身 `aligned` 可救回),不再超claim。
-- **布局断言机制的已知限制**:`offsetof` 宏展开
-  `&(((T*)0)->member)` 依赖常量求值器的 LValue 路径(bcc 尚未实现,
-  即 sqlite 102 个"地址常量"错误同族),阶段 1 测试改用 sizeof 推断
-  (如 packed {char,int} 的 sizeof==5 唯一蕴含 x 在偏移 1)+ IR 文本
-  断言(`<{}>` 字节布局/GEP 索引)。该缺口已由特征测试钉死:
-  `sema_test.cc` 的 `OffsetofStyleAddressConstantsNotYetFoldable`
-  (覆盖 `&(((T*)0)->m)`、`&g.m`、`&arr[i]` 三种形态,LValue 路径
-  落地后翻转断言即为验收)。
+- **布局断言**使用 `_Static_assert(offsetof(struct P, x) == 1, "packed")`
+  直接检查字段偏移。`<stddef.h>` 将 `offsetof` 展开为 `__builtin_offsetof`。
+  Sema 沿成员路径读取 `RecordLayout::field_offsets_bits` 并换算为字节，
+  对数组下标累加下标值与元素大小的乘积。匿名成员、union、`packed`
+  和 `aligned` 共用同一份布局结果。位域无法取地址，按错误处理。
+- `OffsetOfExpr` 保存固定字节偏移和需要在运行时计算的下标。
+  全部下标为常量时，可用于静态断言、枚举、数组长度和静态初始化器。
+  动态下标只在运行时求值一次。旧式 `((size_t)&(((T*)0)->member))`
+  也使用这条路径，具名对象地址仍保留符号引用。
+  动态下标的表示和后续改造方案见 [offsetof 的 AST 表示与求值](offsetof.md)。
+  测试见 `ParserTest.GnuPackedLayout` 和 `SemaTest.OffsetofNestedDesignators`。
 
 ### 4.6 `__has_attribute` 契约
 

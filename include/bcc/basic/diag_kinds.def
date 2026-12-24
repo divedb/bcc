@@ -313,6 +313,8 @@ DIAG(err_typecheck_invalid_lvalue_addrof, kError, "",
      "cannot take the address of an rvalue of type '%0'")
 DIAG(err_typecheck_address_of_register, kError, "",
      "address of register variable requested")
+DIAG(err_offsetof_invalid_designator, kError, "",
+     "offsetof requires a member or array element within the specified type")
 DIAG(err_typecheck_addrof_bitfield, kError, "",
      "address of bit-field requested")
 DIAG(err_typecheck_expression_not_modifiable_lvalue, kError, "",
