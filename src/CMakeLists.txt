@@ -88,6 +88,7 @@ bcc_cc_library(
     ir/ir_context.cc
     ir/ir_printer.cc
     ir/verifier.cc
+    ir/user.cc
     ir/value.cc
 )
 

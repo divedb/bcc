@@ -8,44 +8,14 @@ namespace bcc::ir {
 
 Instruction::Instruction(Opcode opcode, const Type* type,
                          std::vector<const Value*> operands)
-    : Value(ValueKind::kInstruction, type), opcode_(opcode) {
-  // Reserve first so the Use nodes link in at their final addresses (the
-  // use lists point into this vector).
-  uses_.reserve(operands.size());
-  for (unsigned i = 0; i < operands.size(); ++i) {
-    uses_.emplace_back();
-    uses_.back().Init(this, i, operands[i]);
-  }
+    : User(ValueKind::kInstruction, type), opcode_(opcode) {
+  ReserveOperands(operands.size());
+  for (const Value* operand : operands) AddOperand(operand);
 }
 
 Instruction::~Instruction() {
   DropAllReferences();
   assert(UseEmpty() && "instruction destroyed while still in use");
-}
-
-void Instruction::DropAllReferences() {
-  for (Use& u : uses_) u.Detach();
-}
-
-void Instruction::AddOperand(const Value* v) {
-  // The vector may relocate existing Use nodes (intrusive-list nodes), so
-  // detach them all before growing and re-attach afterwards.
-  for (Use& u : uses_) u.Detach();
-  const unsigned idx = static_cast<unsigned>(uses_.size());
-  uses_.emplace_back();
-  uses_.back().Init(this, idx, v);
-  for (Use& u : uses_) u.Attach();
-}
-
-void Instruction::EraseOperands(unsigned start, unsigned count) {
-  assert(start + count <= uses_.size() && "operand range out of bounds");
-  // vector::erase move-assigns the tail down; Use's move assignment unlinks
-  // each overwritten slot's node before taking over the moved node's list
-  // position, so no explicit detach is needed here.
-  uses_.erase(uses_.begin() + static_cast<ptrdiff_t>(start),
-              uses_.begin() + static_cast<ptrdiff_t>(start + count));
-  // The moved-down slots copied their old operand indices.
-  for (unsigned j = start; j < uses_.size(); ++j) uses_[j].idx_ = j;
 }
 
 void Instruction::EraseFromParent() {

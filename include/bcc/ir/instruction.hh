@@ -5,7 +5,6 @@
 #include <utility>
 #include <vector>
 
-#include "bcc/ir/use.hh"
 #include "bcc/ir/value.hh"
 
 namespace bcc::ir {
@@ -67,13 +66,8 @@ enum class Opcode : uint8_t {
 /// The LLVM mnemonic for \p op ("add", "icmp", ...; kCondBr prints as "br").
 std::string_view GetOpcodeName(Opcode op) noexcept;
 
-/// \brief Base of all instructions. Operands are Use records: unowned
-///        Value pointers plus intrusive use-list links, so def-use edges
-///        exist in both directions and Value::ReplaceAllUsesWith /
-///        Value::UseEmpty work (LLVM's User shape). Phi operands keep the
-///        interleaved [value, block, value, block, ...] layout inside the
-///        Use vector.
-class Instruction : public Value {
+/// Base of all instructions. Phi operands interleave values and blocks.
+class Instruction : public User {
  public:
   Instruction(Opcode opcode, const Type* type,
               std::vector<const Value*> operands);
@@ -85,19 +79,6 @@ class Instruction : public Value {
   Opcode GetOpcode() const noexcept { return opcode_; }
   BasicBlock* GetParent() const noexcept { return parent_; }
   void SetParent(BasicBlock* bb) noexcept { parent_ = bb; }
-
-  const Value* GetOperand(unsigned i) const noexcept { return uses_[i].Get(); }
-  unsigned GetNumOperands() const noexcept {
-    return static_cast<unsigned>(uses_.size());
-  }
-
-  /// Unlink every operand from its value's use list (LLVM
-  /// User::dropAllReferences). Idempotent; operands stay readable.
-  void DropAllReferences();
-
-  /// Retarget operand \p i; maintains both use lists. The general write
-  /// path for passes (alongside ReplaceAllUsesWith).
-  void SetOperand(unsigned i, const Value* v) { uses_[i].Set(v); }
 
   /// Remove from the parent block and destroy (LLVM
   /// Instruction::eraseFromParent). Asserts nobody uses this instruction
@@ -121,24 +102,9 @@ class Instruction : public Value {
     return v->GetValueKind() == ValueKind::kInstruction;
   }
 
- protected:
-  /// Appends an operand, relinking the use list around the potential
-  /// vector relocation (O(n); only phi AddIncoming, switch AddCase and
-  /// GEP/call construction grow operands after the constructor).
-  void AddOperand(const Value* v);
-
-  /// Erases \p count operand slots starting at \p start (phi incoming
-  /// pairs, switch case pairs). std::vector::erase move-assigns the tail
-  /// down; Use's move assignment unlinks each overwritten slot first and
-  /// re-links the moved nodes at their new addresses. Re-indexes the
-  /// shifted slots.
-  void EraseOperands(unsigned start, unsigned count);
-
  private:
   Opcode opcode_;
   BasicBlock* parent_ = nullptr;
-  /// Use order == operand order (GetOperand(i) == uses_[i].Get()).
-  std::vector<Use> uses_;
 };
 
 /// \brief `alloca T, align A`. Result type is `ptr`.

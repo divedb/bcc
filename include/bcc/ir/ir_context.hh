@@ -89,6 +89,9 @@ class IRContext {
                                         std::vector<const Constant*> elems);
 
  private:
+  friend class Module;
+  void DropConstantReferences() noexcept;
+
   std::unique_ptr<Type> void_type_;
   std::unique_ptr<IntegerType> i1_, i8_, i16_, i32_, i64_;
   std::unique_ptr<Type> float_type_, double_type_, ptr_type_;

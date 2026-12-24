@@ -531,10 +531,12 @@ class Verifier {
       for (const auto& inst : bb->GetInstructions()) {
         for (const Use* u = inst->UseBegin(); u != nullptr;
              u = u->GetNext()) {
-          const auto* user = u->GetUser();
+          const auto* user = u->GetUser()->As<Instruction>();
           if (user == nullptr ||
               blocks_.count(user->GetParent()) == 0 ||
-              user->GetOperand(u->GetOperandIndex()) != inst.get()) {
+              u->GetOperandIndex() >= user->GetNumOperands() ||
+              &user->GetOperandUse(u->GetOperandIndex()) != u ||
+              u->Get() != inst.get()) {
             Report(f, *bb, "use list is inconsistent");
             break;
           }

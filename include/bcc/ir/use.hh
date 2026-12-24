@@ -1,13 +1,13 @@
 #pragma once
 
-#include <cstdint>
+#include <utility>
 
 namespace bcc::ir {
 
 class Value;
-class Instruction;
+class User;
 
-/// \brief One operand slot of an Instruction and, at the same time, one
+/// \brief One operand slot of a User and, at the same time, one
 ///        node of the used Value's intrusive doubly-linked use list
 ///        (LLVM's llvm/IR/Use.h shape, embedded in an operand vector
 ///        instead of a trailing object array).
@@ -19,28 +19,26 @@ class Instruction;
 /// links into the new one — there is no path that can desynchronize the
 /// two sides.
 ///
-/// Use nodes live inside Instruction's operand std::vector, so growing it
-/// may relocate them. Instruction::AddOperand detaches every use before
-/// growing and re-attaches afterwards; nothing in bcc holds a Use*
-/// across operand insertion.
+/// Moving a slot repairs the intrusive links. Pointers to slots are
+/// invalidated by operand insertion or erasure.
 class Use {
  public:
   Use() = default;
 
   Use(const Use&) = delete;
   Use& operator=(const Use&) = delete;
-  Use(Use&&) = default;
+  Use(Use&& other) noexcept { *this = std::move(other); }
   /// Takes over \p o 's position in the use list (neighbors re-point to
   /// this) after unlinking this slot's current node — the shape
   /// std::vector::erase needs to shift operand slots down (phi incoming /
   /// switch case removal). \p o is left unlinked and unreadable.
   Use& operator=(Use&&) noexcept;
-  ~Use() = default;
+  ~Use() { Detach(); }
 
   /// The used value.
   const Value* Get() const noexcept { return val_; }
-  /// The instruction whose operand slot this is.
-  Instruction* GetUser() const noexcept { return user_; }
+  /// The user whose operand slot this is.
+  User* GetUser() const noexcept { return user_; }
   unsigned GetOperandIndex() const noexcept { return idx_; }
   /// Next use of the same value, or null (list order is
   /// most-recently-linked first).
@@ -53,12 +51,12 @@ class Use {
 
  private:
   friend class Value;
-  friend class Instruction;
+  friend class User;
 
   /// Claims a default-constructed slot for \p user at \p idx holding \p v,
-  /// linking into v's use list. Called by Instruction only (after
+  /// linking into v's use list. Called by User only (after
   /// emplace_back, so the allocator never needs a private ctor).
-  void Init(Instruction* user, unsigned idx, const Value* v);
+  void Init(User* user, unsigned idx, const Value* v);
 
   /// (Re-)link into val_'s use list; no-op when already linked or val_ is
   /// null.
@@ -68,11 +66,12 @@ class Use {
   void Detach();
 
   const Value* val_ = nullptr;
-  Instruction* user_ = nullptr;
+  User* user_ = nullptr;
   unsigned idx_ = 0;
-  Use* prev_ = nullptr;
+  // Address of the pointer to this node: the list head or the previous
+  // node's next_. Null when detached, otherwise *prev_ == this.
+  Use** prev_ = nullptr;
   Use* next_ = nullptr;
-  bool linked_ = false;
 };
 
 }  // namespace bcc::ir

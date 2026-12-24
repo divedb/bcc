@@ -27,7 +27,11 @@ IRContext::IRContext()
       double_type_(std::make_unique<SimpleType>(TypeKind::kDouble)),
       ptr_type_(std::make_unique<SimpleType>(TypeKind::kPointer)) {}
 
-IRContext::~IRContext() = default;
+IRContext::~IRContext() { DropConstantReferences(); }
+
+void IRContext::DropConstantReferences() noexcept {
+  for (const auto& agg : aggregates_) agg->DropAllReferences();
+}
 
 const IntegerType* IRContext::GetIntType(unsigned bits) const noexcept {
   switch (bits) {

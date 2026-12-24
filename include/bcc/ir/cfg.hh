@@ -58,8 +58,8 @@ inline std::vector<BasicBlock*> Successors(const BasicBlock* bb) {
 inline std::vector<BasicBlock*> Predecessors(const BasicBlock* bb) {
   std::vector<BasicBlock*> out;
   for (const Use* u = bb->UseBegin(); u != nullptr; u = u->GetNext()) {
-    const Instruction* user = u->GetUser();
-    if (user->GetOpcode() == Opcode::kPhi) continue;
+    const auto* user = u->GetUser()->As<Instruction>();
+    if (!user || !user->IsTerminator()) continue;
     BasicBlock* pred = user->GetParent();
     if (pred == nullptr) continue;  // not inserted yet (builder scratch state)
     if (std::find(out.begin(), out.end(), pred) == out.end())

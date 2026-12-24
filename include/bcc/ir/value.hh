@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <ranges>
 #include <string>
 #include <utility>
 #include <vector>
@@ -61,7 +62,7 @@ class Value {
   // Use lists (def-use edges, both directions).
   //===--------------------------------------------------------------------===//
 
-  /// Whether no instruction uses this value. O(1).
+  /// Whether no user references this value. O(1).
   bool UseEmpty() const noexcept { return use_list_ == nullptr; }
 
   /// Head of the intrusive use list (most recently linked first); iterate
@@ -100,6 +101,34 @@ class Value {
   mutable Use* use_list_ = nullptr;
 };
 
+/// A value that owns operand slots. Each slot links back to this user
+/// and into the referenced value's use list.
+class User : public Value {
+ public:
+  static bool ClassOf(const Value* v) noexcept {
+    return v->GetValueKind() == ValueKind::kInstruction || v->IsConstant();
+  }
+
+  unsigned GetNumOperands() const noexcept {
+    return static_cast<unsigned>(uses_.size());
+  }
+  const Use& GetOperandUse(unsigned i) const noexcept { return uses_[i]; }
+  const Value* GetOperand(unsigned i) const noexcept { return uses_[i].Get(); }
+  void SetOperand(unsigned i, const Value* v) { uses_[i].Set(v); }
+
+  /// Unlink operands before teardown of cyclic graphs. Idempotent.
+  void DropAllReferences() noexcept;
+
+ protected:
+  User(ValueKind kind, const Type* type) : Value(kind, type) {}
+  void ReserveOperands(unsigned count) { uses_.reserve(count); }
+  void AddOperand(const Value* v);
+  void EraseOperands(unsigned start, unsigned count);
+
+ private:
+  std::vector<Use> uses_;
+};
+
 class Function;
 
 /// \brief A formal parameter of a function definition.
@@ -125,12 +154,12 @@ class Argument final : public Value {
 // IRContext, so simple-constant equality is pointer equality.
 //===----------------------------------------------------------------------===//
 
-class Constant : public Value {
+class Constant : public User {
  public:
   static bool ClassOf(const Value* v) noexcept { return v->IsConstant(); }
 
  protected:
-  Constant(ValueKind kind, const Type* type) : Value(kind, type) {}
+  Constant(ValueKind kind, const Type* type) : User(kind, type) {}
 };
 
 /// \brief An integer constant. The value is stored as the sign-extended
@@ -227,19 +256,23 @@ class ConstantString final : public Constant {
 class ConstantAggregate final : public Constant {
  public:
   ConstantAggregate(const Type* type, std::vector<const Constant*> elements)
-      : Constant(ValueKind::kConstantAggregate, type),
-        elements_(std::move(elements)) {}
+      : Constant(ValueKind::kConstantAggregate, type) {
+    ReserveOperands(elements.size());
+    for (const auto* element : elements) AddOperand(element);
+  }
 
-  const std::vector<const Constant*>& GetElements() const noexcept {
-    return elements_;
+  // Explicit aggregates are not interned. Read the current operands so
+  // replacements are visible without a second copy of the element list.
+  auto GetElements() const noexcept {
+    return std::views::iota(0u, GetNumOperands()) |
+           std::views::transform([this](unsigned i) {
+             return GetOperand(i)->As<Constant>();
+           });
   }
 
   static bool ClassOf(const Value* v) noexcept {
     return v->GetValueKind() == ValueKind::kConstantAggregate;
   }
-
- private:
-  std::vector<const Constant*> elements_;
 };
 
 enum class Linkage : uint8_t {
@@ -281,14 +314,25 @@ class GlobalVariable final : public GlobalValue {
       : GlobalValue(ValueKind::kGlobalVariable, ptr_type, std::move(name),
                     linkage),
         value_type_(value_type),
-        initializer_(initializer),
         is_const_(is_const),
-        align_(align) {}
+        align_(align) {
+    SetInitializer(initializer);
+  }
 
   const Type* GetValueType() const noexcept { return value_type_; }
-  const Constant* GetInitializer() const noexcept { return initializer_; }
-  void SetInitializer(const Constant* init) noexcept { initializer_ = init; }
-  bool IsDeclaration() const noexcept { return initializer_ == nullptr; }
+  const Constant* GetInitializer() const noexcept {
+    return IsDeclaration() ? nullptr : GetOperand(0)->As<Constant>();
+  }
+  void SetInitializer(const Constant* init) {
+    if (IsDeclaration()) {
+      if (init) AddOperand(init);
+    } else if (init) {
+      SetOperand(0, init);
+    } else {
+      EraseOperands(0, 1);
+    }
+  }
+  bool IsDeclaration() const noexcept { return GetNumOperands() == 0; }
   bool IsConst() const noexcept { return is_const_; }
   uint64_t GetAlign() const noexcept { return align_; }
 
@@ -302,7 +346,6 @@ class GlobalVariable final : public GlobalValue {
 
  private:
   const Type* value_type_;
-  const Constant* initializer_;
   bool is_const_;
   bool is_unnamed_addr_ = false;
   uint64_t align_;

@@ -23,11 +23,11 @@ class Module {
   Module(const Module&) = delete;
   Module& operator=(const Module&) = delete;
 
-  /// Unlinks every operand of every instruction in every function before
-  /// any function dies: functions_ is destroyed element-wise, and a
-  /// cross-function operand (a call) must not touch the freed memory of
-  /// an already-destroyed callee during its own teardown.
+  /// Break cross-symbol and nested initializer edges before any of the
+  /// referenced globals, functions or constants are destroyed.
   ~Module() {
+    ctx_.DropConstantReferences();
+    for (const auto& g : globals_) g->DropAllReferences();
     for (const auto& f : functions_) f->DropAllReferences();
   }
 

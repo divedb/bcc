@@ -1,6 +1,7 @@
 #include "bcc/ir/value.hh"
 
 #include <cassert>
+#include <utility>
 
 namespace bcc::ir {
 
@@ -28,7 +29,7 @@ void Value::ReplaceAllUsesWith(const Value* to) const {
   while (Use* u = use_list_) u->Set(to);
 }
 
-void Use::Init(Instruction* user, unsigned idx, const Value* v) {
+void Use::Init(User* user, unsigned idx, const Value* v) {
   user_ = user;
   idx_ = idx;
   val_ = v;
@@ -38,6 +39,8 @@ void Use::Init(Instruction* user, unsigned idx, const Value* v) {
 void Use::Set(const Value* to) {
   if (to == val_) return;
   assert(val_ != nullptr && "setting an uninitialized use slot");
+  assert((!user_->IsConstant() || to->IsConstant()) &&
+         "constant operands must remain constants");
   assert(TypesCompatible(val_, to) && "operand type mismatch");
   Detach();
   val_ = to;
@@ -45,47 +48,33 @@ void Use::Set(const Value* to) {
 }
 
 void Use::Attach() {
-  if (linked_ || val_ == nullptr) return;
-  prev_ = nullptr;
-  next_ = val_->use_list_;
-  if (next_) next_->prev_ = this;
-  val_->use_list_ = this;
-  linked_ = true;
+  if (prev_ || !val_) return;
+  prev_ = &val_->use_list_;
+  next_ = *prev_;
+  *prev_ = this;
+  if (next_) next_->prev_ = &next_;
 }
 
 void Use::Detach() {
-  if (!linked_) return;
-  if (prev_) {
-    prev_->next_ = next_;
-  } else {
-    val_->use_list_ = next_;
-  }
+  if (!prev_) return;
+  assert(*prev_ == this);
+  *prev_ = next_;
   if (next_) next_->prev_ = prev_;
-  prev_ = next_ = nullptr;
-  linked_ = false;
+  prev_ = nullptr;
+  next_ = nullptr;
 }
 
 Use& Use::operator=(Use&& o) noexcept {
   if (this == &o) return *this;
-  // Unlink this slot's current node before overwriting it (vector::erase
-  // move-assigns tail slots down over erased positions).
+  // Detach first: adjacent slots can be neighbors in the same use list.
   Detach();
-  val_ = o.val_;
-  user_ = o.user_;
+  val_ = std::exchange(o.val_, nullptr);
+  user_ = std::exchange(o.user_, nullptr);
   idx_ = o.idx_;
-  linked_ = o.linked_;
-  prev_ = o.prev_;
-  next_ = o.next_;
-  if (linked_) {
-    // Take over o's position in its value's list: neighbors point here.
-    if (prev_) prev_->next_ = this;
-    else if (val_) val_->use_list_ = this;
-    if (next_) next_->prev_ = this;
-  }
-  // Leave o unlinked and unreadable; its destruction is then inert.
-  o.val_ = nullptr;
-  o.prev_ = o.next_ = nullptr;
-  o.linked_ = false;
+  prev_ = std::exchange(o.prev_, nullptr);
+  next_ = std::exchange(o.next_, nullptr);
+  if (prev_) *prev_ = this;
+  if (next_) next_->prev_ = &next_;
   return *this;
 }
 

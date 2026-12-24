@@ -43,6 +43,79 @@ class UseListTest : public ::testing::Test {
   }
 };
 
+TEST_F(UseListTest, GlobalInitializerTracksReplacementAndRemoval) {
+  auto* g = module_.CreateGlobal("g", ctx_.GetInt32Type(), nullptr,
+                                 Linkage::kInternal, false, 4);
+  User* user = g->As<User>();
+  ASSERT_NE(user, nullptr);
+  EXPECT_EQ(user->GetNumOperands(), 0u);
+  const auto* one = ctx_.GetInt32(1);
+  const auto* two = ctx_.GetInt32(2);
+  g->SetInitializer(one);
+  ASSERT_EQ(user->GetNumOperands(), 1u);
+  ASSERT_EQ(one->UseBegin(), &user->GetOperandUse(0));
+  EXPECT_EQ(one->UseBegin()->GetUser(), g);
+  EXPECT_EQ(one->UseBegin()->GetUser()->As<Instruction>(), nullptr);
+
+  one->ReplaceAllUsesWith(two);
+  EXPECT_TRUE(one->UseEmpty());
+  EXPECT_EQ(g->GetInitializer(), two);
+  g->SetInitializer(one);
+  EXPECT_TRUE(two->UseEmpty());
+  g->SetInitializer(nullptr);
+  EXPECT_TRUE(g->IsDeclaration());
+  EXPECT_TRUE(one->UseEmpty());
+  EXPECT_EQ(user->GetNumOperands(), 0u);
+  g->SetInitializer(two);
+  module_.EraseGlobal(g);
+  EXPECT_TRUE(two->UseEmpty());
+}
+
+TEST_F(UseListTest, NestedAggregatesTrackSymbolUses) {
+  auto* f = MakeFunction("f", ctx_.GetVoidType());
+  auto* other = MakeFunction("other", ctx_.GetVoidType());
+  auto* row = ctx_.GetArrayType(ctx_.GetPointerType(), 2);
+  auto* table = ctx_.GetArrayType(row, 1);
+  auto* pair = ctx_.GetAggregate(row, {f, f});
+  auto* init = ctx_.GetAggregate(table, {pair});
+  auto* global = module_.CreateGlobal("table", table, init, Linkage::kInternal,
+                                      true, 8);
+  ASSERT_EQ(f->GetNumUses(), 2u);
+  EXPECT_EQ(f->UseBegin()->GetUser(), pair);
+  ASSERT_TRUE(pair->HasOneUse());
+  EXPECT_EQ(pair->UseBegin()->GetUser(), init);
+  ASSERT_TRUE(init->HasOneUse());
+  EXPECT_EQ(init->UseBegin()->GetUser(), global);
+
+  f->ReplaceAllUsesWith(other);
+  EXPECT_TRUE(f->UseEmpty());
+  EXPECT_EQ(other->GetNumUses(), 2u);
+  EXPECT_EQ(pair->GetElements()[0], other);
+  EXPECT_EQ(pair->GetElements()[1], other);
+  module_.EraseFunction(f);
+}
+
+TEST_F(UseListTest, RemovingFinalPhiPairUnlinksBothOperands) {
+  auto* f = MakeFunction("f", ctx_.GetInt32Type());
+  auto* block = AddEntry(f);
+  EXPECT_EQ(block->As<User>(), nullptr);
+  PhiNode phi(ctx_.GetInt32Type());
+  User* user = phi.As<User>();
+  ASSERT_NE(user, nullptr);
+  const auto* v = ctx_.GetInt32(10);
+  phi.AddIncoming(v, block);
+  phi.AddIncoming(v, block);
+  EXPECT_EQ(user->GetNumOperands(), 4u);
+  phi.RemoveIncomingValue(1u);
+  EXPECT_EQ(v->GetNumUses(), 1u);
+  EXPECT_EQ(block->GetNumUses(), 1u);
+  EXPECT_EQ(v->UseBegin(), &user->GetOperandUse(0));
+  EXPECT_EQ(block->UseBegin(), &user->GetOperandUse(1));
+  phi.RemoveIncomingValue(0u);
+  EXPECT_TRUE(v->UseEmpty());
+  EXPECT_TRUE(block->UseEmpty());
+}
+
 TEST_F(UseListTest, UseEmptyTransitionsAndIteration) {
   auto* f = MakeFunction("f", ctx_.GetVoidType());
   auto* entry = AddEntry(f);
@@ -150,6 +223,30 @@ TEST_F(UseListTest, RauwOnBasicBlockRetargetsBranch) {
   EXPECT_EQ(br->GetDest(), end);
   EXPECT_TRUE(then_bb->UseEmpty());
   EXPECT_FALSE(end->UseEmpty());
+}
+
+TEST_F(UseListTest, UnlinkAfterMovingAdjacentUsesOfSameValue) {
+  auto* f = MakeFunction("relink", ctx_.GetInt32Type());
+  auto* entry = AddEntry(f);
+  const auto* a = ctx_.GetInt32(1);
+  const auto* x = ctx_.GetInt32(2);
+  PhiNode phi(ctx_.GetInt32Type());
+  for (unsigned i = 0; i < 4; ++i) phi.AddIncoming(a, entry);
+
+  // Shift two pairs, then unlink the middle, tail and head in that order.
+  phi.RemoveIncomingValue(1u);
+  ASSERT_EQ(a->UseBegin(), &phi.GetOperandUse(4));
+  ASSERT_EQ(a->UseBegin()->GetNext(), &phi.GetOperandUse(2));
+  phi.SetOperand(2, x);
+  ASSERT_EQ(a->UseBegin()->GetNext(), &phi.GetOperandUse(0));
+  phi.SetOperand(0, x);
+  EXPECT_TRUE(a->HasOneUse());
+  phi.SetOperand(4, x);
+  EXPECT_TRUE(a->UseEmpty());
+  EXPECT_EQ(x->GetNumUses(), 3u);
+  phi.DropAllReferences();
+  EXPECT_TRUE(x->UseEmpty());
+  EXPECT_TRUE(entry->UseEmpty());
 }
 
 TEST_F(UseListTest, PhiOperandGrowthRelinksUses) {
