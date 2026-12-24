@@ -18,6 +18,7 @@ bcc_cc_library(
 
 add_subdirectory(src)
 add_subdirectory(tools)
+add_subdirectory(examples)
 
 option(BUILD_TESTING "Build the bcc tests" ON)
 if(BUILD_TESTING)

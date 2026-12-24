@@ -1,5 +1,8 @@
 #include <iostream>
+#include <string>
+#include <string_view>
 
+#include "CLI/CLI.hpp"
 #include "bcc/basic/diagnostic.hh"
 #include "bcc/basic/file_manager.hh"
 #include "bcc/basic/source_manager.hh"
@@ -25,9 +28,7 @@ void PrintSummary(std::ostream& os, const bcc::DiagnosticsEngine& engine) {
   os << " generated.\n";
 }
 
-}  // namespace
-
-int main() {
+int RunDiagnosticDemo() {
   // main.c                            a.h
   // ──────────────────────────        ──────────────────────────────
   //   1: #include "./a.h"             1: // helper macros
@@ -110,4 +111,13 @@ int main() {
   PrintSummary(std::cerr, engine);
 
   return engine.HasErrors() ? 1 : 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  CLI::App app{
+      "bcc-diag-demo: demonstrate C diagnostics and macro expansion notes"};
+  CLI11_PARSE(app, argc, argv);
+  return RunDiagnosticDemo();
 }

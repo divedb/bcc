@@ -83,3 +83,5 @@ bcc_cc_test(
 
 add_subdirectory(regression/preprocessor)
 add_subdirectory(regression/lexer)
+
+add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/tools" tools)

@@ -1,24 +1,8 @@
-// bcc-cpp — a minimal `-E` driver mirroring bcc-lex.
-//
-// Reads a translation unit, runs it through the Preprocessor, and prints the
-// fully preprocessed text (macros expanded, directives consumed, includes
-// spliced in), with GNU-style line markers so the output tracks presumed
-// locations.
-//
-// Supported flags:
-//   -I<dir>   add a system (angled) include search path
-//   -P        inhibit generation of line markers
-//   -C        keep comments in the preprocessed output
-//   -dM       print all active macro definitions (instead of normal output)
-//   -dD       keep #define directives in the normal output, at their source
-//   -M        write a Makefile dependency rule (all headers, incl. system)
-//   -MM       like -M but omit system headers
-//   -MT tgt   dependency rule target (default: <input>.o)
+// bcc-cpp: preprocess C source and emit text, macros or dependencies.
 
 #include <algorithm>
-#include <cstdio>
-#include <cstring>
 #include <iostream>
+#include <memory>
 #include <set>
 #include <string>
 #include <string_view>
@@ -26,65 +10,64 @@
 #include <vector>
 
 #include "bcc/basic/characteristic_kind.hh"
-#include "bcc/basic/diagnostic.hh"
 #include "bcc/basic/file_id.hh"
-#include "bcc/basic/file_manager.hh"
 #include "bcc/basic/presumed_loc.hh"
 #include "bcc/basic/source_manager.hh"
-#include "bcc/basic/text_diagnostic_printer.hh"
 #include "bcc/lex/token.hh"
 #include "bcc/lex/token_kind.hh"
-#include "bcc/pp/header_search.hh"
 #include "bcc/pp/macro_info.hh"
 #include "bcc/pp/macro_print.hh"
 #include "bcc/pp/pp_callbacks.hh"
 #include "bcc/pp/preprocessor.hh"
+#include "frontend.hh"
 
 namespace {
 
-struct Options {
-  bool no_line_markers = false;  // -P
-  bool dump_macros = false;      // -dM
-  bool retain_defines = false;   // -dD
-  bool keep_comments = false;    // -C
-  bool dep_makefile = false;     // -M or -MM
-  bool dep_user_only = false;    // -MM (exclude system headers)
-  std::string dep_target;        // -MT
-  std::vector<std::string> include_dirs;
-  const char* input_path = nullptr;
+struct Options : bcc::driver::FrontendOptions {
+  bool no_line_markers = false;
+  bool dump_macros = false;
+  bool retain_defines = false;
+  bool keep_comments = false;
+  enum class Dependencies { None, All, User } dependencies = Dependencies::None;
+  std::string dep_target;
+
+  void RegisterOptions(CLI::App& app) {
+    FrontendOptions::RegisterOptions(app);
+    app.add_flag("-E", "Preprocess input (default)");
+    app.add_flag("-P", no_line_markers, "Suppress line markers");
+    app.add_flag("-C", keep_comments, "Preserve comments");
+    app.add_flag("-dM", dump_macros, "Print all active macro definitions");
+    app.add_flag("-dD", retain_defines, "Keep macro definitions in the output");
+    app.add_flag_callback(
+           "--dependencies", [this] { dependencies = Dependencies::All; },
+           "-M: emit Makefile dependencies")
+        ->trigger_on_parse();
+    app.add_flag_callback(
+           "-MM", [this] { dependencies = Dependencies::User; },
+           "Emit dependencies excluding system headers")
+        ->trigger_on_parse();
+    app.add_option("-MT", dep_target, "Set the Makefile target")->take_last();
+  }
 };
 
-Options ParseArgs(int argc, char* argv[]) {
-  Options opts;
-  for (int i = 1; i < argc; ++i) {
-    std::string_view arg = argv[i];
-    if (arg == "-E") {
-      // Preprocessed output is the default mode; accepted for GCC compat.
-    } else if (arg == "-P") {
-      opts.no_line_markers = true;
-    } else if (arg == "-C") {
-      opts.keep_comments = true;
-    } else if (arg == "-dM") {
-      opts.dump_macros = true;
-    } else if (arg == "-dD") {
-      opts.retain_defines = true;
+// CLI11 disallows -M alongside -MM and -MT, and expects joined values
+// of multi-character options to use '='. Preserve the compiler spellings.
+std::vector<std::string> NormalizeArgs(int argc, char** argv) {
+  std::vector<std::string> args(argv + 1, argv + argc);
+  for (std::size_t i = 0; i < args.size(); ++i) {
+    auto& arg = args[i];
+    if (arg == "--") break;
+    if (arg == "-MT" || arg == "-I") {
+      ++i;
     } else if (arg == "-M") {
-      opts.dep_makefile = true;
-      opts.dep_user_only = false;
-    } else if (arg == "-MM") {
-      opts.dep_makefile = true;
-      opts.dep_user_only = true;
-    } else if (arg == "-MT" && i + 1 < argc) {
-      opts.dep_target = argv[++i];
-    } else if (arg.rfind("-MT", 0) == 0) {
-      opts.dep_target = std::string(arg.substr(3));
-    } else if (arg.rfind("-I", 0) == 0) {
-      opts.include_dirs.emplace_back(arg.substr(2));
-    } else {
-      opts.input_path = argv[i];
+      arg = "--dependencies";
+    } else if (arg.starts_with("-MT")) {
+      arg.insert(3, "=");
     }
   }
-  return opts;
+  // CLI11 consumes vector arguments from the back.
+  std::reverse(args.begin(), args.end());
+  return args;
 }
 
 // Removes backslash-newline line splices from a raw lexeme so the emitted text
@@ -255,9 +238,8 @@ class TextPrinter {
   }
 
   void Finish() {
-    FlushDefinesForFile(file_);
-    FlushAllRemaining();
     if (!first_) os_ << '\n';
+    FlushAllRemaining();
   }
 
  private:
@@ -342,76 +324,42 @@ class TextPrinter {
   std::size_t last_comment_end_ = 0;
 };
 
-}  // namespace
-
-int main(int argc, char* argv[]) {
-  Options opts = ParseArgs(argc, argv);
-
-  bcc::FileManager fm;
-  bcc::SourceManager sm(fm);
-  bcc::TextDiagnosticPrinter printer(std::cerr);
-  bcc::DiagnosticsEngine diag(&printer, &sm);
-  bcc::HeaderSearch header_search(fm);
-#ifdef BCC_BUILTIN_HEADERS_DIR
-  header_search.AddBuiltinSearchPath(BCC_BUILTIN_HEADERS_DIR);
-#endif
-  for (const std::string& dir : opts.include_dirs) {
-    header_search.AddAngledSearchPath(dir);
+void Drain(bcc::Preprocessor& pp) {
+  while (pp.Lex().GetKind() != bcc::TokenKind::kEOF) {
   }
+}
 
-  const bcc::FileEntry* entry =
-      opts.input_path ? fm.GetFile(opts.input_path) : fm.GetStdin();
-  if (!entry) {
-    diag.Report(bcc::diag::err_no_input_file);
-    return 1;
-  }
+void DumpMacros(bcc::Preprocessor& pp) {
+  Drain(pp);
+  std::vector<std::pair<std::string, std::string>> defs;
+  pp.ForEachDefinedMacro(
+      [&](const bcc::IdentifierInfo* name, const bcc::MacroInfo* macro) {
+        defs.emplace_back(std::string(name->GetName()),
+                          bcc::FormatMacroDefine(*name, *macro));
+      });
+  std::sort(defs.begin(), defs.end(),
+            [](const auto& a, const auto& b) { return a.first < b.first; });
+  for (const auto& [_, text] : defs) std::cout << text << '\n';
+}
 
-  sm.SetMainFileID(sm.CreateFileID(*entry));
+void PrintDependencies(bcc::Preprocessor& pp, const Options& opts) {
+  auto collector = std::make_unique<DepCollector>(opts.dependencies ==
+                                                  Options::Dependencies::User);
+  DepCollector* deps = collector.get();
+  pp.SetPPCallbacks(std::move(collector));
+  Drain(pp);
 
-  bcc::Preprocessor pp(sm, diag, header_search);
+  std::string target = opts.dep_target;
+  if (target.empty())
+    target = opts.input_path == "-" ? "a.o" : DefaultTarget(opts.input_path);
+  std::cout << target << ':';
+  if (opts.input_path != "-") std::cout << ' ' << opts.input_path;
+  for (const auto& path : deps->deps_) std::cout << ' ' << path;
+  std::cout << '\n';
+}
 
-  pp.EnterMainFile();
-
-  // -dM: drain the TU to reach the final macro state, then print every active
-  // #define (sorted by name) instead of normal output.
-  if (opts.dump_macros) {
-    for (;;) {
-      bcc::Token tok = pp.Lex();
-      if (tok.GetKind() == bcc::TokenKind::kEOF) break;
-    }
-    std::vector<std::pair<std::string, std::string>> defs;
-    pp.ForEachDefinedMacro(
-        [&](const bcc::IdentifierInfo* name, const bcc::MacroInfo* macro) {
-          defs.emplace_back(std::string(name->GetName()),
-                            bcc::FormatMacroDefine(*name, *macro));
-        });
-    std::sort(defs.begin(), defs.end(),
-              [](const auto& a, const auto& b) { return a.first < b.first; });
-    for (const auto& [_, text] : defs) std::cout << text << '\n';
-    return diag.HasErrors() ? 1 : 0;
-  }
-
-  // -M / -MM: install the collector, drain the TU (includes fire during Lex),
-  // then emit a Makefile dependency rule.
-  if (opts.dep_makefile) {
-    auto collector = std::make_unique<DepCollector>(opts.dep_user_only);
-    DepCollector* deps = collector.get();
-    pp.SetPPCallbacks(std::move(collector));
-    for (;;) {
-      bcc::Token tok = pp.Lex();
-      if (tok.GetKind() == bcc::TokenKind::kEOF) break;
-    }
-    std::string target =
-        opts.dep_target.empty() && opts.input_path
-            ? DefaultTarget(opts.input_path)
-            : (opts.dep_target.empty() ? std::string("a.o") : opts.dep_target);
-    std::cout << target << ':';
-    if (opts.input_path) std::cout << ' ' << opts.input_path;
-    for (const std::string& d : deps->deps_) std::cout << ' ' << d;
-    std::cout << '\n';
-    return diag.HasErrors() ? 1 : 0;
-  }
-
+void PrintPreprocessedInput(bcc::Preprocessor& pp, const Options& opts) {
+  auto& sm = pp.GetSourceManager();
   // Default -E (with optional -P / -C / -dD). The -dD recorder is installed
   // before Lexing so #define events are captured for interleaving.
   std::vector<RecordedDefine> recorded_defines;
@@ -427,6 +375,31 @@ int main(int argc, char* argv[]) {
     out.Emit(tok);
   }
   out.Finish();
+}
 
-  return diag.HasErrors() ? 1 : 0;
+int Preprocess(const Options& opts) {
+  bcc::driver::CompilerInstance compiler;
+  if (!compiler.Initialize(opts)) return 1;
+
+  bcc::Preprocessor pp(compiler.sources, compiler.diagnostics,
+                       compiler.headers);
+  pp.EnterMainFile();
+  if (opts.dump_macros) {
+    DumpMacros(pp);
+  } else if (opts.dependencies != Options::Dependencies::None) {
+    PrintDependencies(pp, opts);
+  } else {
+    PrintPreprocessedInput(pp, opts);
+  }
+  return compiler.diagnostics.HasErrors() ? 1 : 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  Options opts;
+  CLI::App app{"bcc-cpp: C preprocessor", argv[0]};
+  opts.RegisterOptions(app);
+  CLI11_PARSE(app, NormalizeArgs(argc, argv));
+  return Preprocess(opts);
 }

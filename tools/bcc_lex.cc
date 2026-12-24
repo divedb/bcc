@@ -2,6 +2,7 @@
 #include <string>
 #include <string_view>
 
+#include "CLI/CLI.hpp"
 #include "bcc/basic/diagnostic.hh"
 #include "bcc/basic/file_manager.hh"
 #include "bcc/basic/source_manager.hh"
@@ -52,37 +53,28 @@ std::string EscapeSpelling(std::string_view s) {
   return out;
 }
 
-// Reads source from argv[1] if provided, otherwise from stdin.
-// Returns nullopt and prints an error if the file cannot be opened.
-bcc::FileID GetFileID(int argc, char* argv[], bcc::FileManager& fm,
-                      bcc::SourceManager& sm) {
-  const bcc::FileEntry* entry = argc > 1 ? fm.GetFile(argv[1]) : fm.GetStdin();
+struct Options {
+  std::string input_path = "-";
 
-  if (!entry) {
-    std::cerr << "Error: Unable to open file '"
-              << (argc > 1 ? argv[1] : "<stdin>") << "'\n";
-
-    return bcc::FileID{};
+  void RegisterOptions(CLI::App& app) {
+    app.add_option("input", input_path, "Input file (default: stdin)");
   }
+};
 
-  return sm.CreateFileID(*entry);
-}
-
-}  // namespace
-
-int main(int argc, char* argv[]) {
+int DumpTokens(const Options& opts) {
   bcc::FileManager fm;
   bcc::SourceManager sm(fm);
 
   bcc::TextDiagnosticPrinter printer(std::cerr);
   bcc::DiagnosticsEngine diag(&printer, &sm);
 
-  bcc::FileID fid = GetFileID(argc, argv, fm, sm);
-  if (!fid.IsValid()) {
-    diag.Report(bcc::diag::err_no_input_file);
+  const auto* entry =
+      opts.input_path == "-" ? fm.GetStdin() : fm.GetFile(opts.input_path);
+  if (!entry) {
+    std::cerr << "bcc-lex: error: cannot open '" << opts.input_path << "'\n";
     return 1;
   }
-
+  auto fid = sm.CreateFileID(*entry);
   bcc::BufferedLexer lexer(sm, fid, &diag);
 
   for (;;) {
@@ -96,11 +88,21 @@ int main(int argc, char* argv[]) {
     if (tok.HasLeadingSpace()) std::cout << "\t [LeadingSpace]";
 
     auto sloc = sm.GetSpellingLoc(loc);
-    std::cout << "\tLoc=<" << sm.GetFilename(fid) << ':'
-              << sm.GetLine(sloc) << ':' << sm.GetColumn(sloc) << ">\n";
+    std::cout << "\tLoc=<" << sm.GetFilename(fid) << ':' << sm.GetLine(sloc)
+              << ':' << sm.GetColumn(sloc) << ">\n";
 
     if (tok.GetKind() == bcc::TokenKind::kEOF) break;
   }
 
-  return 0;
+  return diag.HasErrors() ? 1 : 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  Options opts;
+  CLI::App app{"bcc-lex: dump C tokens and source locations"};
+  opts.RegisterOptions(app);
+  CLI11_PARSE(app, argc, argv);
+  return DumpTokens(opts);
 }
