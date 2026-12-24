@@ -22,9 +22,8 @@ const ir::Value* CodeGenFunction::EmitLoadOfLValue(LValue lv) {
   if (lv.IsBitField()) {
     const BitFieldInfo& bf = lv.GetBitFieldInfo();
     const ir::IntegerType* storage_ty = Ir().GetIntType(bf.storage_size);
-    const ir::Value* v =
-        builder_.CreateLoad(storage_ty, lv.GetPointer(), lv.GetAlign(),
-                            "bf.load");
+    const ir::Value* v = builder_.CreateLoad(
+        storage_ty, lv.GetPointer(), lv.GetAlign(), "bf.load", lv.IsVolatile());
     if (bf.is_signed) {
       unsigned up = bf.storage_size - bf.offset - bf.width;
       if (up != 0) {
@@ -51,13 +50,14 @@ const ir::Value* CodeGenFunction::EmitLoadOfLValue(LValue lv) {
   }
 
   return builder_.CreateLoad(ConvertType(lv.GetType()), lv.GetPointer(),
-                             lv.GetAlign());
+                             lv.GetAlign(), "", lv.IsVolatile());
 }
 
 const ir::Value* CodeGenFunction::EmitStoreOfScalar(const ir::Value* value,
                                                     LValue lv) {
   if (!lv.IsBitField()) {
-    builder_.CreateStore(value, lv.GetPointer(), lv.GetAlign());
+    builder_.CreateStore(value, lv.GetPointer(), lv.GetAlign(),
+                         lv.IsVolatile());
     return value;
   }
 
@@ -74,14 +74,14 @@ const ir::Value* CodeGenFunction::EmitStoreOfScalar(const ir::Value* value,
                                    Ir().GetInt(storage_ty, bf.offset),
                                    "bf.shifted");
   }
-  const ir::Value* old = builder_.CreateLoad(storage_ty, lv.GetPointer(),
-                                             lv.GetAlign(), "bf.load");
+  const ir::Value* old = builder_.CreateLoad(
+      storage_ty, lv.GetPointer(), lv.GetAlign(), "bf.load", lv.IsVolatile());
   const ir::Value* cleared = builder_.CreateFoldedBinOp(
       ir::Opcode::kAnd, old, Ir().GetInt(storage_ty, ~(mask << bf.offset)),
       "bf.cleared");
   const ir::Value* merged = builder_.CreateFoldedBinOp(ir::Opcode::kOr, cleared,
                                                  shifted, "bf.set");
-  builder_.CreateStore(merged, lv.GetPointer(), lv.GetAlign());
+  builder_.CreateStore(merged, lv.GetPointer(), lv.GetAlign(), lv.IsVolatile());
 
   // The value of the assignment is the field's value after truncation.
   if (bf.is_signed) {

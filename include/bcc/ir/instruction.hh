@@ -73,14 +73,20 @@ class AllocaInst final : public Instruction {
   uint64_t align_;
 };
 
-/// \brief `load T, ptr P, align A`.
+/// \brief `load [volatile] T, ptr P, align A`.
 class LoadInst final : public Instruction {
  public:
-  LoadInst(const Type* loaded_type, const Value* ptr, uint64_t align)
-      : Instruction(Opcode::kLoad, loaded_type, {ptr}), align_(align) {}
+  LoadInst(const Type* loaded_type, const Value* ptr, uint64_t align,
+           bool is_volatile = false)
+      : Instruction(Opcode::kLoad, loaded_type, {ptr}),
+        align_(align),
+        is_volatile_(is_volatile) {}
 
   const Value* GetPointer() const noexcept { return GetOperand(0); }
   uint64_t GetAlign() const noexcept { return align_; }
+
+  bool IsVolatile() const noexcept { return is_volatile_; }
+  void SetVolatile(bool value) noexcept { is_volatile_ = value; }
 
   static bool ClassOf(const Value* v) noexcept {
     const auto* i = v->As<Instruction>();
@@ -89,18 +95,25 @@ class LoadInst final : public Instruction {
 
  private:
   uint64_t align_;
+  bool is_volatile_;
 };
 
-/// \brief `store T V, ptr P, align A`. Produces no value (type void).
+/// \brief `store [volatile] T V, ptr P, align A`. Produces no value (type
+/// void).
 class StoreInst final : public Instruction {
  public:
   StoreInst(const Type* void_type, const Value* value, const Value* ptr,
-            uint64_t align)
-      : Instruction(Opcode::kStore, void_type, {value, ptr}), align_(align) {}
+            uint64_t align, bool is_volatile = false)
+      : Instruction(Opcode::kStore, void_type, {value, ptr}),
+        align_(align),
+        is_volatile_(is_volatile) {}
 
   const Value* GetValueOperand() const noexcept { return GetOperand(0); }
   const Value* GetPointer() const noexcept { return GetOperand(1); }
   uint64_t GetAlign() const noexcept { return align_; }
+
+  bool IsVolatile() const noexcept { return is_volatile_; }
+  void SetVolatile(bool value) noexcept { is_volatile_ = value; }
 
   static bool ClassOf(const Value* v) noexcept {
     const auto* i = v->As<Instruction>();
@@ -109,6 +122,7 @@ class StoreInst final : public Instruction {
 
  private:
   uint64_t align_;
+  bool is_volatile_;
 };
 
 /// \brief `getelementptr inbounds T, ptr P, idx...` — carries the source

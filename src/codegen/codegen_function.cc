@@ -69,9 +69,10 @@ void CodeGenFunction::EmitFunction(const FunctionDecl* fd, ir::Function* fn) {
                                       {Ir().GetInt64(a.pieces[k].offset)},
                                       "");
           }
-          builder_.CreateStore(piece, addr,
-                               std::min<uint64_t>(
-                                   align, AbiTypeByteSize(a.pieces[k].type)));
+          builder_.CreateStore(
+              piece, addr,
+              std::min<uint64_t>(align, AbiTypeByteSize(a.pieces[k].type)),
+              cgm_.GetTypes().IsVolatileAccess(parm->GetType()));
         }
         local_addrs_[parm] = Address(slot, align);
         break;
@@ -88,7 +89,8 @@ void CodeGenFunction::EmitFunction(const FunctionDecl* fd, ir::Function* fn) {
         arg->SetName(name);
         ir::Value* slot = builder_.CreateAlloca(ConvertType(parm->GetType()),
                                                 align, name + ".addr");
-        builder_.CreateStore(arg, slot, align);
+        builder_.CreateStore(arg, slot, align,
+                             cgm_.GetTypes().IsVolatileAccess(parm->GetType()));
         local_addrs_[parm] = Address(slot, align);
         break;
       }

@@ -10,6 +10,12 @@ namespace bcc::codegen {
 // LValues
 //===----------------------------------------------------------------------===//
 
+Address CodeGenFunction::GetAggregateAddress(LValue lv) {
+  Address addr = lv.GetAddress();
+  addr.is_volatile = cgm_.GetTypes().IsVolatileAccess(lv.GetType());
+  return addr;
+}
+
 LValue CodeGenFunction::EmitLValue(const Expr* e) {
   switch (e->GetStmtClass()) {
     case StmtClass::kDeclRefExpr:
@@ -54,11 +60,12 @@ LValue CodeGenFunction::EmitLValue(const Expr* e) {
       const auto* cle = e->As<CompoundLiteralExpr>();
       QualType t = e->GetType();
       Address slot = CreateTempAlloca(t, ".compoundliteral");
+      slot.is_volatile = cgm_.GetTypes().IsVolatileAccess(t);
       if (IsAggregateEvalKind(t)) {
         EmitAggExpr(cle->GetInitializer(), slot);
       } else {
         const ir::Value* v = EmitScalarExpr(cle->GetInitializer());
-        if (v) builder_.CreateStore(v, slot.ptr, slot.align);
+        if (v) builder_.CreateStore(v, slot.ptr, slot.align, slot.is_volatile);
       }
       return LValue::MakeAddr(slot, t);
     }
@@ -180,7 +187,7 @@ void CodeGenFunction::EmitIgnoredExpr(const Expr* e) {
     if (const auto* bo = e->As<BinaryOperator>()) {
       if (bo->GetOpcode() == BinaryOperatorKind::kAssign) {
         LValue lhs = EmitLValue(bo->GetLHS());
-        EmitAggExpr(bo->GetRHS(), lhs.GetAddress());
+        EmitAggExpr(bo->GetRHS(), GetAggregateAddress(lhs));
         return;
       }
     }

@@ -13,6 +13,8 @@ namespace bcc::codegen {
 struct Address {
   const ir::Value* ptr = nullptr;
   uint64_t align = 1;
+  // Applies to accesses through this address, never to the IR pointer itself.
+  bool is_volatile = false;
 
   Address() = default;
   Address(const ir::Value* ptr, uint64_t align) : ptr(ptr), align(align) {}
@@ -54,6 +56,9 @@ class LValue {
   }
 
   Address GetAddress() const noexcept { return addr_; }
+  bool IsVolatile() const noexcept {
+    return type_.GetCanonical().HasVolatile();
+  }
   const ir::Value* GetPointer() const noexcept { return addr_.ptr; }
   uint64_t GetAlign() const noexcept { return addr_.align; }
   QualType GetType() const noexcept { return type_; }

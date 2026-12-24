@@ -55,7 +55,10 @@ ExprResult Sema::DefaultFunctionArrayLvalueConversion(Expr* e) {
                              CastKind::kFunctionToPointerDecay);
   }
   if (t->IsArrayType()) {
-    return ImpCastExprToType(e, ctx_.GetPointerType(t->GetArrayElementType()),
+    // Array typedefs and array members inherit qualifiers on the array.
+    QualType elem = t->GetArrayElementType().WithQualifiers(
+        t.GetCanonical().GetQualifiers());
+    return ImpCastExprToType(e, ctx_.GetPointerType(elem),
                              CastKind::kArrayToPointerDecay);
   }
   if (e->IsLValue()) {
@@ -1264,6 +1267,7 @@ ExprResult Sema::ActOnMemberAccess(Expr* base, SourceLocation op_loc,
   bool first = true;
   for (const FieldDecl* step : path) {
     QualType member_type = step->GetType().WithQualifiers(base_quals);
+    base_quals = member_type.GetCanonical().GetQualifiers();
     result = ctx_.New<MemberExpr>(result, first && is_arrow, step, member_type,
                                   vk, name_loc);
     first = false;

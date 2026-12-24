@@ -32,6 +32,7 @@ void CodeGenFunction::EmitLocalVarDecl(const VarDecl* vd) {
   ir::Value* slot =
       builder_.CreateAlloca(ConvertType(t), align, std::string(vd->GetName()));
   Address addr(slot, align);
+  addr.is_volatile = cgm_.GetTypes().IsVolatileAccess(t);
   local_addrs_[vd] = addr;
 
   if (!vd->HasInit()) return;
@@ -40,7 +41,7 @@ void CodeGenFunction::EmitLocalVarDecl(const VarDecl* vd) {
     EmitAggExpr(init, addr);
   } else {
     const ir::Value* v = EmitScalarExpr(init);
-    if (v) builder_.CreateStore(v, addr.ptr, addr.align);
+    if (v) builder_.CreateStore(v, addr.ptr, addr.align, addr.is_volatile);
   }
 }
 

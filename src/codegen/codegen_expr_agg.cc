@@ -8,8 +8,8 @@ namespace bcc::codegen {
 void CodeGenFunction::EmitAggregateCopy(Address dest, Address src,
                                         QualType type) {
   const ir::Value* v = builder_.CreateLoad(ConvertType(type), src.ptr,
-                                           src.align);
-  builder_.CreateStore(v, dest.ptr, dest.align);
+                                           src.align, "", src.is_volatile);
+  builder_.CreateStore(v, dest.ptr, dest.align, dest.is_volatile);
 }
 
 void CodeGenFunction::EmitAggExpr(const Expr* e, Address dest) {
@@ -26,7 +26,7 @@ void CodeGenFunction::EmitAggExpr(const Expr* e, Address dest) {
       switch (ce->GetCastKind()) {
         case CastKind::kLValueToRValue: {
           LValue src = EmitLValue(ce->GetSubExpr());
-          EmitAggregateCopy(dest, src.GetAddress(), e->GetType());
+          EmitAggregateCopy(dest, GetAggregateAddress(src), e->GetType());
           return;
         }
         case CastKind::kNoOp:
@@ -44,7 +44,7 @@ void CodeGenFunction::EmitAggExpr(const Expr* e, Address dest) {
     case StmtClass::kStringLiteral: {
       // char s[N] = "..." — store the padded constant.
       const ir::Constant* c = cgm_.EmitConstantInit(e, e->GetType());
-      if (c) builder_.CreateStore(c, dest.ptr, dest.align);
+      if (c) builder_.CreateStore(c, dest.ptr, dest.align, dest.is_volatile);
       return;
     }
     case StmtClass::kCallExpr: {
@@ -72,8 +72,8 @@ void CodeGenFunction::EmitAggExpr(const Expr* e, Address dest) {
       const auto* bo = e->As<BinaryOperator>();
       if (bo->GetOpcode() == BinaryOperatorKind::kAssign) {
         LValue lhs = EmitLValue(bo->GetLHS());
-        EmitAggExpr(bo->GetRHS(), lhs.GetAddress());
-        EmitAggregateCopy(dest, lhs.GetAddress(), e->GetType());
+        EmitAggExpr(bo->GetRHS(), GetAggregateAddress(lhs));
+        EmitAggregateCopy(dest, GetAggregateAddress(lhs), e->GetType());
         return;
       }
       if (bo->GetOpcode() == BinaryOperatorKind::kComma) {
@@ -83,12 +83,13 @@ void CodeGenFunction::EmitAggExpr(const Expr* e, Address dest) {
       }
       break;
     }
+    case StmtClass::kUnaryOperator:
     case StmtClass::kDeclRefExpr:
     case StmtClass::kMemberExpr:
     case StmtClass::kArraySubscriptExpr:
     case StmtClass::kCompoundLiteralExpr: {
       LValue src = EmitLValue(e);
-      EmitAggregateCopy(dest, src.GetAddress(), e->GetType());
+      EmitAggregateCopy(dest, GetAggregateAddress(src), e->GetType());
       return;
     }
     default:
@@ -102,11 +103,25 @@ void CodeGenFunction::EmitAggInitList(const InitListExpr* e, Address dest) {
 
   // Fully constant lists become a single store of the folded aggregate.
   if (const ir::Constant* c = cgm_.EmitConstantInit(e, t)) {
-    builder_.CreateStore(c, dest.ptr, dest.align);
+    builder_.CreateStore(c, dest.ptr, dest.align, dest.is_volatile);
     return;
   }
 
-  // Otherwise: zero the whole object (Sema's semantic form makes zero-fill
+  // Build a dynamic initializer in private storage before the single
+  // observable write. The preliminary zero-fill must not touch the object.
+  if (dest.is_volatile) {
+    Address temp = CreateTempAlloca(t, "init.tmp");
+    EmitDynamicAggInitList(e, temp);
+    EmitAggregateCopy(dest, temp, t);
+  } else {
+    EmitDynamicAggInitList(e, dest);
+  }
+}
+
+void CodeGenFunction::EmitDynamicAggInitList(const InitListExpr* e,
+                                             Address dest) {
+  QualType t = e->GetType();
+  // Zero the whole object (Sema's semantic form makes zero-fill
   // explicit; nulls in the list mean zero), then store each non-null
   // element through a GEP.
   builder_.CreateStore(cgm_.EmitNullConstant(t), dest.ptr, dest.align);
@@ -145,6 +160,9 @@ void CodeGenFunction::EmitAggInitList(const InitListExpr* e, Address dest) {
                                  ? e->GetInitializedField()
                                  : fields[i];
 
+    // Volatile objects are initialized through a private temporary here.
+    // Its field writes must not introduce additional observable accesses.
+    QualType ft = field->GetType().GetCanonical().WithoutQualifiers();
     LValue field_lv;
     if (field->IsBitField()) {
       auto bit = info.bit_fields.find(field);
@@ -156,10 +174,10 @@ void CodeGenFunction::EmitAggInitList(const InitListExpr* e, Address dest) {
                                      {Ir().GetInt64(bf.storage_offset)},
                                      "bf.addr");
       }
-      field_lv = LValue::MakeBitField(Address(storage, bf.storage_size / 8),
-                                      field->GetType(), &bit->second);
+      field_lv = LValue::MakeBitField(Address(storage, bf.storage_size / 8), ft,
+                                      &bit->second);
     } else if (rd->IsUnion()) {
-      field_lv = LValue::MakeAddr(dest, field->GetType());
+      field_lv = LValue::MakeAddr(dest, ft);
     } else {
       auto idx = info.field_index.find(field);
       if (idx == info.field_index.end()) continue;
@@ -167,12 +185,9 @@ void CodeGenFunction::EmitAggInitList(const InitListExpr* e, Address dest) {
           info.type, dest.ptr,
           {Ir().GetInt32(0), Ir().GetInt32(idx->second)},
           std::string(field->GetName()));
-      field_lv = LValue::MakeAddr(
-          Address(addr, Ast().GetTypeAlign(field->GetType())),
-          field->GetType());
+      field_lv = LValue::MakeAddr(Address(addr, Ast().GetTypeAlign(ft)), ft);
     }
 
-    QualType ft = field->GetType();
     if (!field->IsBitField() && IsAggregateEvalKind(ft)) {
       EmitAggExpr(init, field_lv.GetAddress());
     } else {

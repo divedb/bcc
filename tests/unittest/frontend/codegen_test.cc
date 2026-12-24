@@ -33,6 +33,110 @@ class CodeGenTest : public FrontendTest {
   std::unique_ptr<ir::Module> module_;
 };
 
+TEST_F(CodeGenTest, VolatilePointerAndPointeeAreIndependent) {
+  const auto ir = EmitIR(R"(
+    volatile int *p;
+    int *volatile q;
+    void f(void) { *p = 11; *q = 22; }
+  )");
+  EXPECT_TRUE(Contains(ir, "load ptr, ptr @p"));
+  EXPECT_TRUE(Contains(ir, "store volatile i32 11, ptr"));
+  EXPECT_TRUE(Contains(ir, "load volatile ptr, ptr @q"));
+  EXPECT_TRUE(Contains(ir, "store i32 22, ptr"));
+  EXPECT_TRUE(ir::VerifyModule(*module_).empty());
+}
+
+TEST_F(CodeGenTest, VolatileScalarReadsAndWrites) {
+  const auto ir = EmitIR(R"(
+    typedef volatile int Reg;
+    Reg reg;
+    void f(volatile int arg) {
+      Reg local = 3;
+      (void)reg;
+      reg;
+      reg += arg;
+      ++local;
+      (void)&reg;
+      (void)sizeof(reg);
+    }
+  )");
+  EXPECT_TRUE(Contains(ir, "store volatile i32 %arg, ptr %arg.addr"));
+  EXPECT_TRUE(Contains(ir, "load volatile i32, ptr %arg.addr"));
+  EXPECT_TRUE(Contains(ir, "store volatile i32 3, ptr %local"));
+  EXPECT_TRUE(Contains(ir, "load volatile i32, ptr %local"));
+  EXPECT_TRUE(Contains(ir, "store volatile i32 %inc, ptr %local"));
+  EXPECT_TRUE(Contains(ir, "store volatile i32 %add, ptr @reg"));
+  size_t reads = 0;
+  std::istringstream lines(ir);
+  for (std::string line; std::getline(lines, line);) {
+    if (Contains(line, "load volatile i32, ptr @reg")) ++reads;
+  }
+  EXPECT_EQ(reads, 3u);
+  EXPECT_TRUE(ir::VerifyModule(*module_).empty());
+}
+
+TEST_F(CodeGenTest, VolatileMembersAndArrayDecay) {
+  const auto ir = EmitIR(R"(
+    struct S { int a[2]; unsigned bits : 3; };
+    typedef int Pair[2];
+    volatile Pair pair;
+    void f(volatile struct S *p) {
+      p->a[0]++;
+      p->bits = 3;
+      pair[1] = 17;
+    }
+  )");
+  EXPECT_TRUE(Contains(ir, "load volatile i32, ptr %arrayidx"));
+  EXPECT_TRUE(Contains(ir, "store volatile i32 %inc, ptr %arrayidx"));
+  EXPECT_TRUE(Contains(ir, "%bf.load = load volatile i32"));
+  EXPECT_TRUE(Contains(ir, "store volatile i32 %bf.set"));
+  EXPECT_TRUE(Contains(ir, "store volatile i32 17"));
+  EXPECT_TRUE(ir::VerifyModule(*module_).empty());
+}
+
+TEST_F(CodeGenTest, VolatileSubobjectDoesNotQualifySiblingOrTemporary) {
+  const auto ir = EmitIR(R"(
+    typedef volatile int Reg;
+    struct Inner { Reg value; int other; };
+    struct Outer { struct Inner inner; };
+    int f(int x) {
+      struct Outer obj = { { x, 1 } };
+      obj.inner.other = 2;
+      return obj.inner.value;
+    }
+  )");
+  EXPECT_TRUE(Contains(ir, "store volatile %struct.Outer"));
+  EXPECT_FALSE(Contains(ir, "store volatile i32"));
+  EXPECT_TRUE(Contains(ir, "store i32 2, ptr"));
+  EXPECT_TRUE(Contains(ir, "load volatile i32"));
+  EXPECT_TRUE(ir::VerifyModule(*module_).empty());
+}
+
+TEST_F(CodeGenTest, VolatileAggregateAccesses) {
+  const auto ir = EmitIR(R"(
+    struct S { long a, b, c; };
+    struct S plain;
+    volatile struct S device;
+    void take(struct S);
+    void f(int x) {
+      volatile struct S local = { x, 2, 3 };
+      plain = device;
+      device = plain;
+      take(device);
+    }
+  )");
+  EXPECT_TRUE(Contains(ir, "load %struct.S, ptr @plain"));
+  EXPECT_FALSE(Contains(ir, "load volatile %struct.S, ptr @plain"));
+  EXPECT_TRUE(Contains(ir, "store volatile %struct.S"));
+  EXPECT_FALSE(Contains(ir, "store volatile %struct.S zeroinitializer"));
+  EXPECT_TRUE(Contains(ir, "ptr %local, align 8"));
+  const auto first = ir.find("load volatile %struct.S, ptr @device");
+  ASSERT_NE(first, std::string::npos);
+  EXPECT_NE(ir.find("load volatile %struct.S, ptr @device", first + 1),
+            std::string::npos);
+  EXPECT_TRUE(ir::VerifyModule(*module_).empty());
+}
+
 TEST_F(CodeGenTest, OffsetofFoldsStaticOffsetsAndScalesRuntimeIndices) {
   std::string ir = EmitIR(R"(
     #include <stddef.h>

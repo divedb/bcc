@@ -226,14 +226,16 @@ void IRPrinter::PrintInstruction(const Instruction& inst) {
     }
     case Opcode::kLoad: {
       const auto& l = *inst.As<LoadInst>();
-      os_ << "load " << TypeStr(l.GetType()) << ", "
-          << TypedRef(l.GetPointer()) << ", align " << l.GetAlign();
+      os_ << (l.IsVolatile() ? "load volatile " : "load ")
+          << TypeStr(l.GetType()) << ", " << TypedRef(l.GetPointer())
+          << ", align " << l.GetAlign();
       return;
     }
     case Opcode::kStore: {
       const auto& s = *inst.As<StoreInst>();
-      os_ << "store " << TypedRef(s.GetValueOperand()) << ", "
-          << TypedRef(s.GetPointer()) << ", align " << s.GetAlign();
+      os_ << (s.IsVolatile() ? "store volatile " : "store ")
+          << TypedRef(s.GetValueOperand()) << ", " << TypedRef(s.GetPointer())
+          << ", align " << s.GetAlign();
       return;
     }
     case Opcode::kGEP: {

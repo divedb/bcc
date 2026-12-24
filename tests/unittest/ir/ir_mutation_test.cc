@@ -39,6 +39,23 @@ class IrMutationTest : public ::testing::Test {
   }
 };
 
+TEST_F(IrMutationTest, VolatileIsAnAccessProperty) {
+  auto* f = MakeFunction("access", ctx_.GetInt32Type());
+  IRBuilder b = MakeBuilder(AddBlock(f, "entry"));
+  auto* ptr = b.CreateAlloca(ctx_.GetInt32Type(), 4, "slot");
+  auto* store = b.CreateStore(ctx_.GetInt32(7), ptr, 4, true);
+  auto* load = b.CreateLoad(ctx_.GetInt32Type(), ptr, 4);
+  b.CreateRet(load);
+
+  EXPECT_TRUE(store->IsVolatile());
+  EXPECT_FALSE(load->IsVolatile());
+  store->SetVolatile(false);
+  load->SetVolatile(true);
+  EXPECT_FALSE(store->IsVolatile());
+  EXPECT_TRUE(load->IsVolatile());
+  EXPECT_EQ(load->GetPointer(), store->GetPointer());
+}
+
 TEST_F(IrMutationTest, InsertBeforeAndAfterPositions) {
   auto* f = MakeFunction("ins", ctx_.GetInt32Type());
   BasicBlock* entry = AddBlock(f, "entry");

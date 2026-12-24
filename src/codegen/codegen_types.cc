@@ -1,8 +1,26 @@
 #include "codegen_types.hh"
 
+#include <algorithm>
 #include <cassert>
 
 namespace bcc::codegen {
+
+bool CodeGenTypes::IsVolatileAccess(QualType type) {
+  if (type.GetCanonical().HasVolatile()) return true;
+  if (type->IsArrayType()) return IsVolatileAccess(type->GetArrayElementType());
+  const auto* record = type->AsCanonical<RecordType>();
+  if (!record || !record->GetDecl()->IsCompleteDefinition()) return false;
+
+  const auto* decl = record->GetDecl();
+  auto [it, inserted] = volatile_fields_.try_emplace(decl, false);
+  if (inserted) {
+    it->second =
+        std::ranges::any_of(decl->GetFields(), [this](const auto* field) {
+          return IsVolatileAccess(field->GetType());
+        });
+  }
+  return it->second;
+}
 
 const ir::StructType* CodeGenTypes::GetInitStructType(
     QualType type, const std::vector<const ir::Constant*>& elements) {

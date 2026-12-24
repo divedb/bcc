@@ -8,6 +8,13 @@ namespace bcc::codegen {
 
 Address CodeGenFunction::EmitAggregateArgAddress(const Expr* e,
                                                  QualType type) {
+  // A byval copy is implicit and cannot carry volatile. Materialize the
+  // read before handing the private copy to either ABI path.
+  if (cgm_.GetTypes().IsVolatileAccess(e->GetType())) {
+    Address temp = CreateTempAlloca(type, "agg.tmp");
+    EmitAggExpr(e, temp);
+    return temp;
+  }
   // An expression that denotes an object passes its own address: byval's
   // hidden copy keeps it safe from callee writes, and coerce piece loads
   // read it directly. Everything else is emitted into a temporary.

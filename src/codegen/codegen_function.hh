@@ -140,7 +140,9 @@ class CodeGenFunction {
   /// The address of an aggregate call argument: its own address when the
   /// expression denotes an object, otherwise a filled temporary.
   Address EmitAggregateArgAddress(const Expr* e, QualType type);
+  Address GetAggregateAddress(LValue lv);
   void EmitAggInitList(const InitListExpr* e, Address dest);
+  void EmitDynamicAggInitList(const InitListExpr* e, Address dest);
   const ir::Value* EmitPointerAdd(const ir::Value* ptr, QualType ptr_type,
                                   const ir::Value* idx, QualType idx_type,
                                   bool negate);

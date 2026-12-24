@@ -11,7 +11,7 @@
 > 相关文档:`docs/llvm_comparison/opt/infra/ir-extensions-roadmap.md`(优化器视角的 volatile/
 > atomic/属性设计,§3.2/§3.3)与本清单相互印证。
 
-## 已 cover 的部分(无需动作)
+## 已支持的主要功能
 
 - 全部整数类型、enum、`_Bool`(`iN` {1,8,16,32,64};内存 i8 / 控制流 i1)
 - float/double;不透明 `ptr`(函数指针 cast 天然免费)
@@ -27,6 +27,18 @@
 - `const`/`restrict`/`register`(Sema 消化 / hint)
 - **实测对照组(2026-12-19)**:`_Alignas`/`_Generic`/`_Static_assert`/`?:`
   对照 clang 输出无缺口 ✓
+
+### `volatile` 访存（已实现）
+
+`LoadInst` 和 `StoreInst` 分别记录 `IsVolatile()`。IRBuilder 默认创建普通
+访存，IRPrinter 按标志输出 `load volatile` 或 `store volatile`。
+CodeGen 从左值类型取得限定符，区分指针本身和指针指向的对象。
+数组退化保留元素限定符，位域读改写保留存储单元的访问标志。
+聚合复制分别判断源和目的对象，按值传参前显式读取 volatile 对象。
+
+回归测试见 `IrMutationTest.VolatileIsAnAccessProperty` 和
+`CodeGenTest.Volatile*`。后续实现 DCE、CSE 和 mem2reg 时，应保留
+volatile 访存的次数和相对顺序。
 
 ---
 
@@ -86,17 +98,20 @@
 
 ---
 
-## P0 — 静默语义错误(最优先:比硬错误危险,产出错误代码而不报错)
+## P0 — 静默生成错误代码
 
-### 1. volatile(load/store 无 volatile 标志)
+### 1. `long double` 的存储大小与 x86-64 SysV ABI
 
-`volatile int` 读写按普通访存降级(`ir.md` §1.4 已标 future work)。
-MMIO / sig_atomic_t 场景语义错误。
+AST 按 16 字节布局，CodeGen 却生成 8 字节的 `double`。以下是用
+Clang 18 编译 bcc 输出的 IR 后，通过 `nm -S` 测得的符号大小。
 
-- **clang**:`load volatile i32, ptr @hw_reg` / `store volatile`
-- **bcc 实测**:普通 `load`/`store`,无任何标志
-- 改动小:`LoadInst`/`StoreInst` 各加一个 bool,printer 输出 `volatile` 关键字
-- codegen:Sema 的 `Qualifiers::kVolatile` 透传到 CreateLoad/CreateStore
+| 声明 | AST 大小 | 目标文件大小 |
+| --- | ---: | ---: |
+| `long double a[2];` | 32 | 16 |
+| `union U { long double x; int i; } u = { .x = 1.0L };` | 16 | 8 |
+
+需要补齐 `x86_fp80`、浮点常量精度、转换、打印及 x87 ABI 分类。
+验收时同时检查数组步长、union 存储大小与跨编译器传参和返回。
 
 ### 2. `_Atomic`(无 atomic 指令族)
 
@@ -115,7 +130,12 @@ MMIO / sig_atomic_t 场景语义错误。
 
 ## P1 — 表达力硬缺口(能 parse / 该支持但直接报错)
 
-### 3. ConstantExpr 与静态地址初始化
+### 3. 静态初始化器中的非零位域
+
+`struct S { unsigned b : 3; } s = { 5 };` 仍然报错。需要按位域布局将
+常量合并到对应存储单元，覆盖相邻位域、截断、符号和 union 成员。
+
+#### 已支持的常量表达式与地址重定位
 
 已支持常量 GEP、`inttoptr` 和 `ptrtoint`，由 `IRContext` 统一管理。
 静态初始化器可引用 `&arr[3]`、`&s.f`、`a + 3` 和 `(int*)0x1000`。
@@ -132,8 +152,8 @@ MMIO / sig_atomic_t 场景语义错误。
 
 ### 4. 变参函数定义(va_arg)
 
-类型系统能表达 `(...)`,可以*调用* variadic 函数,但没有 `va_arg`
-指令/内建 → 无法*定义*读 `...` 的函数。`lib/Headers/stdarg.h` 是存根
+已支持标量变参调用。聚合类型传入 `...` 仍会报错，需要补齐 ABI 分类。
+目前无法定义读取变参的函数。`lib/Headers/stdarg.h` 是存根
 (第 7 行注释明确 va_start/va_arg/va_end/va_copy 未降级)。
 
 - **clang**:`call void @llvm.va_start.p0(ptr %6)` / `llvm.va_end` intrinsics
@@ -227,28 +247,19 @@ INTEGER/SSE eightbyte 分类):
 - 互操作验证:与 gcc/clang-18/clang-24 编译的 callee 链接执行,
   `tests/unittest/ir/abi_param_attr_test.cc` 9 个测试
 
-### 10. `long double` → `double`
-
-丢 x87 80-bit;IR 只有 float/double 两种 FP(`type.hh` TypeKind)。
-
-- **clang**:`x86_fp80`(align 16)
-- **bcc 实测**:`@pi = internal global double 0x400921FB54442D18, align 16`
-  (align 保留了 16 的痕迹,类型已是 double;`printf("%Lf")` 互操作错位)
-- 完整支持需扩展 FP TypeKind(x86_fp80;如需 fp128 同理)
-
 ---
 
 ## P3 — C23 前瞻(超出当前 C17/GNU17 方言)
 
-### 11. 整数宽度放开
+### 10. 整数宽度放开
 
 `__int128` 需 i128;C23 `_BitInt(N)` 需任意位宽。现锁死
 {1,8,16,32,64}(`type.hh:14`、`ir_context.hh:32-40`)。
 LLVM:`i128`、`i33` 等原生支持。AST 层同样没有。
 
-### 12. `_Float16` / `__bf16` / `_Float32/64/128`(TS 18661-3,入 C23)
+### 11. `_Float16` / `__bf16` / `_Float32/64/128`(TS 18661-3,入 C23)
 
-LLVM:`half`/`bfloat`/`ppc_fp128` 等 FP 类型 + 相应算术。依赖 §10 的
+LLVM:`half`/`bfloat`/`ppc_fp128` 等 FP 类型 + 相应算术。依赖 §1 的
 FP TypeKind 扩展框架。
 
 ---
@@ -257,10 +268,11 @@ FP TypeKind 扩展框架。
 
 ### 8.1 intrinsics 机制
 
-无 `llvm.*` 内建函数声明体系。C11 合规直接需要:`llvm.va_start/va_arg/
-va_end`(§4)、`llvm.stacksave/stackrestore`(§5)。clang 还用
+尚无统一的 `llvm.*` 内建函数声明机制。变参可复用 `llvm.va_start`、
+`llvm.va_end` 和 `llvm.va_copy`（§4），动态栈分配可复用
+`llvm.stacksave` 和 `llvm.stackrestore`（§5）。Clang 还使用
 `llvm.memcpy/memmove/memset`(大聚合拷贝;bcc 目前用聚合 load/store 顶替,
-IR 合法但与 clang 输出形态不同)、`llvm.lifetime.*(仅为优化器提示)。
+IR 合法但与 clang 输出形态不同)、`llvm.lifetime.*`(仅为优化器提示)。
 设计见 `docs/llvm_comparison/opt/infra/ir-extensions-roadmap.md` §3.6。
 
 ### 8.2 linkage 扩展(可选)
@@ -279,17 +291,15 @@ definition 已由两遍 emit 解决,`common` 非必需 → 低优先级。
 
 ## 建议实施顺序
 
-1. **P0**:`volatile` 标志(改动最小、消除静默错误)
-2. **P0**:atomic(load/store 标志 + atomicrmw/cmpxchg/fence + stdatomic.h)
-3. **崩溃 C1–C3**:三处 pragma 段错误(先 ASan 定根因;阻塞 lexer 回归
-   套件与 pp 回归第 184 号起的用例)
-4. **P1**:`va_arg`(intrinsics 机制 + kVAArg 指令,变参函数定义)
-5. **P1**:`_Thread_local`(parser + IR 两头补)
-6. **P1**:VLA(动态 alloca + stacksave/restore;或先声明 `__STDC_NO_VLA__`)
-7. **P2**:函数/参数属性框架(noreturn/noundef/zeroext;顺带修 C11 inline
-   语义),然后 sret/byval 聚合 ABI
-8. **P2**:x86_fp80(同框架下顺带 _FloatN 为 C23 做准备)
-9. **P1**:`_Complex`(前端工作量大,可最后;或先 `__STDC_NO_COMPLEX__`)
+1. **P0** 修复 `long double` 的对象大小、精度和调用约定。
+2. **P0** 补齐原子访存、读改写、栅栏和 `stdatomic.h`。在实现前诊断不支持的原子访问。
+3. **崩溃 C1–C3** 排查预处理器的 pragma 崩溃。
+4. **P1** 建立 intrinsic 声明机制，供变参和动态栈分配复用。
+5. **P1** 补齐 `_Thread_local` 和 TLS 全局变量属性。
+6. **P1** 实现动态 alloca、作用域栈恢复和 VLA。
+7. **P1** 实现变参内建和聚合变参 ABI。
+8. **P1** 支持非零位域静态初始化和 `_Complex`。
+9. **P2** 修正 C inline 链接语义，补齐其余函数和参数属性。
 
 ## 标准合规捷径(C11 允许的"诚实拒绝")
 

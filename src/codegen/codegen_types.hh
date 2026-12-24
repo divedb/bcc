@@ -38,6 +38,9 @@ class CodeGenTypes {
   ///        memoized per canonical type. Implementation in abi.cc.
   const AbiFunctionInfo& ArrangeFunction(QualType t);
 
+  /// Whole-object accesses include volatile fields, even in nested records.
+  bool IsVolatileAccess(QualType type);
+
   const RecordInfo& GetRecordInfo(const RecordDecl* record);
 
   /// Packed storage for a constant whose fields differ from the normal
@@ -59,6 +62,7 @@ class CodeGenTypes {
   ir::IRContext& ir_;
   std::map<const Type*, const ir::Type*> cache_;  ///< canonical Type* keyed
   std::map<const RecordDecl*, RecordInfo> records_;
+  std::map<const RecordDecl*, bool> volatile_fields_;
   std::map<const Type*, AbiFunctionInfo> abi_sigs_;  ///< canonical Type* keyed
   std::map<const Type*, const ir::Type*> coerce_rets_;  ///< canonical Type* keyed
 };

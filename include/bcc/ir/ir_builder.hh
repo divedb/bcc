@@ -47,15 +47,15 @@ class IRBuilder {
   }
 
   LoadInst* CreateLoad(const Type* type, const Value* ptr, uint64_t align,
-                       std::string name = "") {
-    return Append(std::make_unique<LoadInst>(type, ptr, align),
+                       std::string name = "", bool is_volatile = false) {
+    return Append(std::make_unique<LoadInst>(type, ptr, align, is_volatile),
                   std::move(name));
   }
 
-  StoreInst* CreateStore(const Value* value, const Value* ptr,
-                         uint64_t align) {
-    return Append(
-        std::make_unique<StoreInst>(ctx_.GetVoidType(), value, ptr, align));
+  StoreInst* CreateStore(const Value* value, const Value* ptr, uint64_t align,
+                         bool is_volatile = false) {
+    return Append(std::make_unique<StoreInst>(ctx_.GetVoidType(), value, ptr,
+                                              align, is_volatile));
   }
 
   GEPInst* CreateGEP(const Type* source_type, const Value* base,
