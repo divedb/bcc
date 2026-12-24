@@ -54,7 +54,7 @@
   单跑同样 139。
 - **最小复现**:
   ```sh
-  ./build/pp_dump -P -I tests/regression/preprocessor/clang_c \
+  ./build/bin/pp_dump -P -I tests/regression/preprocessor/clang_c \
     tests/regression/preprocessor/clang_c/pragma_poison.c   # exit 139
   ```
 - **输入特征**:直接 `#pragma GCC poison rindex` 与经 `_Pragma`
@@ -69,7 +69,7 @@
   套件中止,无摘要。
 - **最小复现**:
   ```sh
-  ./build/pp_dump -P tests/regression/lexer/clang_c/pragma-mark.c  # exit 139
+  ./build/bin/pp_dump -P tests/regression/lexer/clang_c/pragma-mark.c  # exit 139
   ```
 - **输入特征**:`#pragma mark Mike's world` 与 `_Pragma("mark foo ' bar")`
   ——pragma 文本含未配对的单引号。
@@ -81,7 +81,7 @@
   `pragma-message2.c` 不崩(普查已覆盖)。
 - **最小复现**:
   ```sh
-  ./build/pp_dump -P tests/regression/lexer/clang_c/pragma-message.c  # exit 139
+  ./build/bin/pp_dump -P tests/regression/lexer/clang_c/pragma-message.c  # exit 139
   ```
 
 ---

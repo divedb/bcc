@@ -64,7 +64,7 @@
 样例 `/tmp/optdoc/samples/cast_rtrip.c`：`zext(trunc)` 链、窄类型运算、`ptrtoint`/`inttoptr`
 往返。
 
-**(a) 优化前：真实 bcc `-O0` 输出**（`/tmp/bcc-build/cc_dump -emit-ir`，`zext_trunc` 与
+**(a) 优化前：真实 bcc `-O0` 输出**（`/tmp/bcc-build/bin/cc_dump -emit-ir`，`zext_trunc` 与
 `roundtrip` 完整；`trunc_sext` 为节选，指令未改写）：
 
 ```llvm

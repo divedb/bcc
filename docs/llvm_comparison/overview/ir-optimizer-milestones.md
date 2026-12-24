@@ -48,7 +48,7 @@ cmake --build build -j "$(nproc)" --target cc_dump bcc_ir_test
 ctest --test-dir build --output-on-failure
 
 # 检查一个程序当前的编译输出
-./build/cc_dump -emit-ir /tmp/t.c
+./build/bin/cc_dump -emit-ir /tmp/t.c
 ```
 
 规划中的命令与旗标（Phase 1 创建 `bcc_opt_test`，Phase 3 落地 `-O0/-O1`、
@@ -56,13 +56,13 @@ ctest --test-dir build --output-on-failure
 [../opt/infra/pipeline-builder-and-cli.md](../opt/infra/pipeline-builder-and-cli.md)）：
 
 ```sh
-./build/cc_dump -emit-ir -O0 /tmp/t.c
-./build/cc_dump -emit-ir -O1 /tmp/t.c
-./build/cc_dump -emit-ir -O1 -verify-each -stats /tmp/t.c
+./build/bin/cc_dump -emit-ir -O0 /tmp/t.c
+./build/bin/cc_dump -emit-ir -O1 /tmp/t.c
+./build/bin/cc_dump -emit-ir -O1 -verify-each -stats /tmp/t.c
 
 # 差分执行（预言机；方法论见 ../opt/infra/testing-and-verification.md）
-./build/cc_dump -emit-ir -O0 t.c > /tmp/o0.ll && clang /tmp/o0.ll -o /tmp/o0
-./build/cc_dump -emit-ir -O1 t.c > /tmp/o1.ll && clang /tmp/o1.ll -o /tmp/o1
+./build/bin/cc_dump -emit-ir -O0 t.c > /tmp/o0.ll && clang /tmp/o0.ll -o /tmp/o0
+./build/bin/cc_dump -emit-ir -O1 t.c > /tmp/o1.ll && clang /tmp/o1.ll -o /tmp/o1
 /tmp/o0 > /tmp/o0.out; echo "exit=$?" >> /tmp/o0.out
 /tmp/o1 > /tmp/o1.out; echo "exit=$?" >> /tmp/o1.out
 diff /tmp/o0.out /tmp/o1.out && echo PASS
