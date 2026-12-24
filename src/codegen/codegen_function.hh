@@ -8,10 +8,10 @@
 #include "bcc/ast/decl.hh"
 #include "bcc/ast/expr.hh"
 #include "bcc/ast/stmt.hh"
-#include "bcc/codegen/codegen_module.hh"
-#include "bcc/codegen/codegen_value.hh"
 #include "bcc/ir/function.hh"
 #include "bcc/ir/ir_builder.hh"
+#include "codegen_module.hh"
+#include "codegen_value.hh"
 
 namespace bcc::codegen {
 
@@ -55,7 +55,7 @@ class CodeGenFunction {
   void EmitLocalVarDecl(const VarDecl* vd);
 
   //===--------------------------------------------------------------------===//
-  // Expressions (codegen_expr.cc).
+  // Expressions.
   //===--------------------------------------------------------------------===//
 
   LValue EmitLValue(const Expr* e);
@@ -108,7 +108,12 @@ class CodeGenFunction {
   void EmitContinue();
   ir::BasicBlock* GetBlockForLabel(const LabelDecl* label);
 
-  // Expression helpers (codegen_expr.cc).
+  // Expression helpers.
+  static bool IsAggregateEvalKind(QualType t) {
+    const Type* canon = t.GetCanonical().GetTypePtr();
+    return canon->IsRecordType() || canon->IsArrayType();
+  }
+
   LValue EmitDeclRefLValue(const DeclRefExpr* e);
   LValue EmitMemberExprLValue(const MemberExpr* e);
   const ir::Value* EmitCastExpr(const CastExpr* e);

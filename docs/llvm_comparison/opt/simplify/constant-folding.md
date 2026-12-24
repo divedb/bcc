@@ -111,7 +111,7 @@ entry:
   ...
 ```
 
-注意 `%neg = sub i32 0, 7`：一元负号由 codegen 发射为 `sub`（`src/codegen/codegen_expr.cc:471-479`），
+注意 `%neg = sub i32 0, 7`：一元负号由 codegen 发射为 `sub`（`src/codegen/codegen_expr_scalar.cc`），
 builder 不折叠（F8）。
 
 **(b) LLVM 23.1.8 实测**（`opt -S -passes='function(mem2reg,instsimplify,instcombine,simplifycfg)'
@@ -280,7 +280,7 @@ bcc 的归属（与 LLVM 同构）：IRBuilder 折叠 = **所有级别**（含 `
 | `APInt`/`APFloat` 全套算术 | `include/bcc/support/apint.hh:26`、`include/bcc/support/apfloat.hh:160` | 唯一合法算术后端（BRIEF §8） |
 | `Opcode`、`CmpPredicate` 与 `IsBinaryOp/IsCast` 判定 | `include/bcc/ir/instruction.hh:15-64`、`:220-225`、`:86-96` | 分发依据 |
 | `IRBuilder` 不折叠的现状与插入点 | `include/bcc/ir/ir_builder.hh:73-78`、`:26` | 折叠钩子的挂接点 |
-| `-O0` 形态证据：负号/取反/逻辑非发射 | `src/codegen/codegen_expr.cc:471-479`、`:481-495`、`:250-264` | 折叠的第一批受益者 |
+| `-O0` 形态证据：负号/取反/逻辑非发射 | `src/codegen/codegen_expr_scalar.cc` 中的 `EmitUnaryOperator` 和 `EmitScalarToBool` | 折叠的第一批受益者 |
 
 **需要新增（全部为提案；定义见 §4）**：
 

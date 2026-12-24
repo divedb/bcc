@@ -257,7 +257,7 @@ SUnit 依赖图后，具体策略由子类实现：默认 `ScheduleDAGRRList`（
 
 | 现状 | 位置 |
 |---|---|
-| bcc 无指令选择：`src/codegen/` 输出 `ir::Module` 后直接打印 `.ll` 文本，后端全部委托外部 `llc` | `src/codegen/codegen_module.cc`（入口 `CodeGenModule::EmitTranslationUnit`，声明 `include/bcc/codegen/codegen_module.hh:28`） |
+| bcc 无指令选择：`src/codegen/` 输出 `ir::Module` 后直接打印 `.ll` 文本，后端全部委托外部 `llc` | `src/codegen/codegen_module.cc`（入口 `CodeGenModule::EmitTranslationUnit`，声明 `src/codegen/codegen_module.hh`） |
 | 仓库内无外部进程调用，`llc` 由驱动脚本/开发者手工调用 | `docs/llvm_comparison/machine_codegen.md` §2 |
 | bcc IR 已是"generic-MIR 形态"：单寄存器类、显式 `load/store`、显式 cast、无目标特性 | 同上 §4 |
 | `src/as/` 已有 x86-64 编码器：`bool Encode(std::string_view mnem, std::span<const Operand> ops)`（:99，全部 ModRM/SIB/REX 在此单入口） | `src/as/encoder.cc` |

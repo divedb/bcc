@@ -192,7 +192,7 @@ FieldOffset = FieldOffset.alignTo(FieldAlign);      // :2051 放置
 的 `RoundUp(bits, field_align_bits)` 加一个 `FieldPacked → field_align_bits=1`
 分支即等价（bcc 无基类、无 pragma pack，只剩两股力量）。**下游联动**：
 字段实际未对齐后，psABI 分类必须把该聚合归为 MEMORY
-（`docs/abi/README.md` §5）——`src/codegen/abi.cc:49-64` 的分类遍历目前
+（`docs/abi/README.md` §5）——`src/codegen/targets/x86_64.cc:49-64` 的分类遍历目前
 隐含"字段总是自然对齐"的假设，加 packed 时要补"偏移不满足类型对齐 →
 MEMORY"的判定；byval/sret 的 `align` 用 packed 后的记录 align。
 

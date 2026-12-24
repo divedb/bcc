@@ -8,7 +8,7 @@
 
 #include "bcc/ast/ast_context.hh"
 #include "bcc/ast/ast_dumper.hh"
-#include "bcc/codegen/codegen_module.hh"
+#include "bcc/codegen/module_builder.hh"
 #include "bcc/ir/ir_printer.hh"
 #include "bcc/ir/module.hh"
 #include "bcc/parse/parser.hh"
@@ -32,9 +32,7 @@ struct Options : bcc::driver::FrontendOptions {
 
 void EmitIR(bcc::ASTContext& ctx, bcc::DiagnosticsEngine& diag) {
   bcc::ir::Module module;
-  bcc::codegen::CodeGenModule codegen(ctx, diag, module);
-  codegen.EmitTranslationUnit();
-  if (!diag.HasErrors()) {
+  if (bcc::codegen::EmitModule(ctx, diag, module)) {
     bcc::ir::IRPrinter printer(std::cout);
     printer.Print(module);
   }

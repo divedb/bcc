@@ -106,7 +106,7 @@ Clang 对 `?:` 的默认策略（`CGExpr.cpp` 的 `VisitConditionalOperator`；�
 
 ### 3.1 select 指令
 
-**现状**：没有 select（F14）。`EmitScalarConditional`（`src/codegen/codegen_expr.cc:820-843`）
+**现状**：没有 select（F14）。`EmitScalarConditional`（`src/codegen/codegen_expr_scalar.cc`）
 无条件发射 CFG+phi；实测 `int clamp(int x, int lo, int hi) { return x < lo ? lo : (x > hi ? hi : x); }`
 产生 5 个块与两层 phi（`/tmp/optdoc/ir/ternary.o0.ll`）。`Opcode`（`instruction.hh:15-64`）
 无 `kSelect`；IRPrinter/Verifier 无对应分支。
@@ -198,7 +198,7 @@ BDCE（C，`docs/llvm_comparison/opt/deadcode/bit-tracking-dead-code-elimination
 1. `LoadInst`/`StoreInst` 增加标志（§4.2）：`bool volatile_flag_`、`bool atomic_flag_`
    （atomic 首期不存内存序，统一 `seq_cst`——bcc 的 `_Atomic` 消费者尚未存在）。
 2. **codegen 填充**：LValue 需要携带限定符。现有 `Address{ptr, align}` 不带限定符
-   （`include/bcc/codegen/codegen_value.hh`）；在 `EmitLValue`/`EmitLoadOfLValue` 处从
+   （`src/codegen/codegen_value.hh`）；在 `EmitLValue`/`EmitLoadOfLValue` 处从
    `QualType::GetQualifiers()` 读 `HasVolatile()`/`HasAtomic()`，经 builder 的
    `CreateLoad(..., bool is_volatile, bool is_atomic)` 写入指令。局部变量 `volatile int x`
    的 alloca 本身不需要标志（地址语义不变，标志跟访问走——与 LLVM 一致）。
@@ -259,7 +259,7 @@ memory(read) }`（属性章见 `llvm/docs/LangRef.md`；数据结构 `llvm/inclu
 （:177-201）没有任何标志位；`Opcode` 枚举（:15-64）也不携带。GEP **恒打印** `inbounds`
 （`src/ir/ir_printer.cc:190-193`），但指令类里没有这个标志——打印的是常量字符串，
 优化器无从查询。codegen 端掌握全部语义事实：`IsSigned()` 助手判断操作数符号
-（`codegen_expr.cc:300-321` 一带），有符号溢出是 UB（C11 6.5p5）正是 `nsw` 的前提。
+（`codegen_expr_scalar.cc` 一带），有符号溢出是 UB（C11 6.5p5）正是 `nsw` 的前提。
 这是 **F13 与红线 R2**。
 
 **LLVM 的表达**：`add nsw i32 %x, 1`、`mul nuw i64 …`、`sdiv exact i32 …`、
@@ -283,7 +283,7 @@ memory(read) }`（属性章见 `llvm/docs/LangRef.md`；数据结构 `llvm/inclu
    Verifier 检查）。查询 `HasNoSignedWrap()/SetNoSignedWrap(bool)` 等（§4.3）。
 2. `GEPInst` 增加 `bool inbounds_`；**codegen 恒置 true**（C 的指针算术本身越出对象即 UB，
    C11 6.5.6p8，与 Clang 的做法一致）；printer 从"恒打印"改为"按标志打印"——输出不变。
-3. **codegen 置位规则**（`EmitScalarArith`，`src/codegen/codegen_expr.cc:572`；`EmitIncDec`
+3. **codegen 置位规则**（`EmitScalarArith`，`src/codegen/codegen_expr_scalar.cc`；`EmitIncDec`
    :500-518；一元负号 :471-480）：
    - 操作数类型**有符号**（`IsSigned`）：`add/sub/mul/shl` 置 `nsw`；无符号：不置任何
      标志（无符号回绕是**定义行为**，置 `nuw` 是错误——这是与 LLVM C 前端完全一致的
@@ -351,7 +351,7 @@ remark 定位（`observability.md` §4.3 的 `Remark.instruction` 无从落地�
 ### 3.6 intrinsic 与库函数调用
 
 **现状**：无 intrinsic 机制（F15：`ValueKind`/`Opcode` 均无 intrinsic 分支）；聚合拷贝
-是整体 `load/store`（`EmitAggregateCopy`，`src/codegen/codegen_expr.cc:933-938`，F21）；
+是整体 `load/store`（`EmitAggregateCopy`，`src/codegen/codegen_expr_agg.cc:8-13`，F21）；
 **变参函数**：类型层完全支持——parser 接受 `...`（`src/parse/parse_decl.cc:672-709`）、
 `FunctionProtoType::IsVariadic()`（`include/bcc/ast/type.hh:369`）、IR `FunctionType`
 带 variadic 标志（`include/bcc/ir/type.hh:142`）、调用点正确打印全函数类型
@@ -436,7 +436,7 @@ libcall 规则（B）；PartiallyInlineLibCalls、ExpandMemCmp、LowerExpectIntr
 
 | 项 | 现状 | LLVM 表达 | bcc 决定 |
 |---|---|---|---|
-| `fneg`/`frem` | 负号 = `fsub -0.0, %v`（`src/codegen/codegen_expr.cc:471-476`）；`frem` 无（C 的 `%` 对 FP 需 `fmod` 库调用） | `fneg %v`、`frem float %a, %b`（`llvm/docs/LangRef.md`） | **远景**（F20 的一部分）：`fneg` 会让 `-O0` 输出变化但无测试断言 `fsub`（已核实），收益是 InstCombine 的 FP 规则对齐；完整 `fcmp` 谓词集合（`ueq/une/ult…` 无序谓词与 `ord/uno`）同样远景——现状 6+1 谓词（`instruction.hh:220-225`）够 C 语义，扩展由 FP 化简文档拉动 |
+| `fneg`/`frem` | 负号 = `fsub -0.0, %v`（`src/codegen/codegen_expr_scalar.cc`）；`frem` 无（C 的 `%` 对 FP 需 `fmod` 库调用） | `fneg %v`、`frem float %a, %b`（`llvm/docs/LangRef.md`） | **远景**（F20 的一部分）：`fneg` 会让 `-O0` 输出变化但无测试断言 `fsub`（已核实），收益是 InstCombine 的 FP 规则对齐；完整 `fcmp` 谓词集合（`ueq/une/ult…` 无序谓词与 `ord/uno`）同样远景——现状 6+1 谓词（`instruction.hh:220-225`）够 C 语义，扩展由 FP 化简文档拉动 |
 | `freeze` | 无（只有 `undef`，`include/bcc/ir/value.hh:152-160`） | `freeze %v`（poison → 任意定值） | **远景**：§3.4 的标志落地后，"标志违反 → poison + freeze"是精确语义；bcc 以 `undef` 近似（§3.4 E5），当且仅当出现"undef 近似导致化简不可证明"的实例再引入 |
 | 向量类型 | 无（F15/F19） | `<4 x i32>` | **远景**（`docs/llvm_comparison/README.md` 分类 J 全部不适用项的前提；bcc 目标平台无 SIMD 需求时永不启动） |
 | `FastMathFlags` | 无 | `fast` 标志（`llvm/docs/LangRef.md`） | **明确不做**：红线 R3 禁止非逐位等价的 FP 变换，FMF 是 R3 的解除条件，但 bcc 无数值计算目标场景（`optimizer-architecture.md` §1.3 非目标） |
@@ -716,11 +716,11 @@ class IRPrinter {
 | `src/ir/instruction.cc` | 修改 | 新指令类构造、`GetOpcodeName("select")`、`GetPredicateName` 不变 | §3.1 |
 | `src/ir/ir_printer.cc` | 修改 | select/volatile/atomic/标志/属性组/`; loc:` 注释；GEP 按标志打印 inbounds | §3.1–§3.5 |
 | `src/ir/ir_context.cc` | 修改 | 文件名表辅助（若放 Module 则本行无） | §3.5 |
-| `src/codegen/codegen_expr.cc` | 修改 | 三元 select 快路径（:820-843 改造）、`EmitScalarArith`(:572)/`EmitIncDec`(:500)/一元负号(:471-480) 置 `nsw`、`EmitLValue`/`EmitLoadOfLValue` 传限定符、`SetCurrentDebugLocation` 调用 | §3.1/§3.2/§3.4/§3.5 |
+| `src/codegen/codegen_expr.cc`、`src/codegen/codegen_expr_scalar.cc` | 修改 | 三元 select 快路径、`EmitScalarArith`/`EmitIncDec`/一元负号 置 `nsw`、`EmitLValue`/`EmitLoadOfLValue` 传限定符、`SetCurrentDebugLocation` 调用 | §3.1/§3.2/§3.4/§3.5 |
 | `src/codegen/codegen_function.cc` | 修改 | 参数限定符（restrict → `noalias`）、`_Noreturn` 传递、`noreturn` 函数调用点后补 `unreachable`（可选） | §3.2/§3.3 |
 | `src/codegen/codegen_module.cc` | 修改 | `GetOrCreateFunction` 置 `kNoReturn`/`kNoUnwind`；`RegisterFile`；`-Os/-Oz` 属性（驱动侧） | §3.3/§3.5 |
 | `src/codegen/codegen_stmt.cc` | 修改 | 语句级 `SetCurrentDebugLocation` | §3.5 |
-| `include/bcc/codegen/codegen_value.hh` | 修改 | `Address`/`LValue` 携带限定符位 | §3.2 |
+| `src/codegen/codegen_value.hh` | 修改 | `Address`/`LValue` 携带限定符位 | §3.2 |
 | `src/CMakeLists.txt` | 修改 | `bcc_ir` 加入 `ir/ir_parser.cc`；无新库 | §3.7 |
 | `bin/`（`bcc_opt` 新工具） | 新增 | `bin/bcc_opt.cc`：解析 `.ll` → `RunOptimizer` → 打印 | §3.7 |
 | `tests/unittest/frontend/codegen_test.cc` | 修改 | :140-142 三元断言改 `select`；:48/:185 改 `add nsw i32`/`shl nsw i32`；新增 volatile/atomic/noreturn/select/位置各一组用例 | §3.1–§3.5 |

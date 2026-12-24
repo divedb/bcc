@@ -156,20 +156,20 @@ bcc-cc1 = bcc_parse + bcc_codegen + bcc_builtin_headers      (CMakeLists.txt:27-
 | F5 | `PhiNode` 只有 `AddIncoming`，不能删除入口 | `include/bcc/ir/instruction.hh:339-355` | 改 CFG 时无法维护 phi |
 | F6 | `BasicBlock` 本身是 `Value`（type 为 null），作为 `br`/`switch`/`phi` 的操作数 | `include/bcc/ir/basic_block.hh:15-24` | RAUW 块地址即可重定向所有后继边 |
 | F7 | `SwitchInst` 无 `RemoveCase`；`GetNumCases = NumOperands/2 - 1` | `include/bcc/ir/instruction.hh:292-306` | switch 化简需要新增删除 case 的 API |
-| F8 | `IRBuilder::CreateBinOp` 等不做任何常量折叠；一元负号发 `sub i32 0, v` | `include/bcc/ir/ir_builder.hh:73-78`、`src/codegen/codegen_expr.cc:471-477` | `-O0` IR 含 `sub i32 0, 1`；折叠是第一个优化 |
+| F8 | `IRBuilder::CreateBinOp` 等不做任何常量折叠；一元负号发 `sub i32 0, v` | `include/bcc/ir/ir_builder.hh:73-78`、`src/codegen/codegen_expr_scalar.cc` | `-O0` IR 含 `sub i32 0, 1`；折叠是第一个优化 |
 | F9 | 所有 alloca 位于入口块顶部（`alloca_block_` + `num_allocas_++`） | `include/bcc/ir/ir_builder.hh:29-46` | mem2reg/SROA 的“入口块 alloca”前提天然成立 |
 | F10 | codegen 为每个局部变量/参数生成 `%x`/`%x.addr` alloca，函数级共享 `%retval` + `return` 块 | `src/codegen/codegen_function.cc:17-37, 49-56` | mem2reg 是收益最大的单 pass |
 | F11 | `return`/`break`/`continue`/`goto` 之后会新建一个匿名块继续发射死代码；`sw.body` 块永不可达 | `src/codegen/codegen_stmt.cc:165-167, 216, 222, 236, 241` | 优化器必须能处理不可达块（DomTree、Verifier、SimplifyCFG） |
-| F12 | `EmitBranchOnBool` 对常量条件**没有**特例，`if (1)` 发出 `%tobool = icmp ne i32 1, 0` + `br i1` | `src/codegen/codegen_expr.cc:845-894` | 单跑 SimplifyCFG 折不掉 `if(1)`（LLVM 实测亦然），需先有 InstSimplify/InstCombine |
+| F12 | `EmitBranchOnBool` 对常量条件**没有**特例，`if (1)` 发出 `%tobool = icmp ne i32 1, 0` + `br i1` | `src/codegen/codegen_expr_scalar.cc` | 单跑 SimplifyCFG 折不掉 `if(1)`（LLVM 实测亦然），需先有 InstSimplify/InstCombine |
 | F13 | 整数 `add/sub/mul/shift` 没有 `nsw/nuw/exact` 标志；GEP 恒打印 `inbounds` | `include/bcc/ir/instruction.hh:15-64`、`src/ir/ir_printer.cc:192` | 再结合、`(x+1)>x` 类化简在 IR 层不可证明，除非先加标志（见 `ir-extensions-roadmap.md`） |
-| F14 | 没有 `select` 指令；`?:` 发射为 CFG + `phi` | `src/codegen/codegen_expr.cc:820-843` | SimplifyCFG 无法形成 select；InstCombine 的 select 规则无对象 |
+| F14 | 没有 `select` 指令；`?:` 发射为 CFG + `phi` | `src/codegen/codegen_expr_scalar.cc` | SimplifyCFG 无法形成 select；InstCombine 的 select 规则无对象 |
 | F15 | 没有 `freeze`/`poison`，只有 `undef`；没有向量类型、intrinsic、metadata | `include/bcc/ir/value.hh:152-160`、`type.hh` | 向量化、libcall 系列优化整体不适用 |
 | F16 | `load`/`store` 没有 `volatile`/`atomic` 标志；AST 的 `HasVolatile()`/`HasAtomic()` codegen 从不读取 | `include/bcc/ast/type.hh:32,34,80`；`src/codegen/` 无引用 | **正确性风险**：在 IR 标记补齐前，任何访存消除/转发/CSE 对 `volatile` 都是错误优化 |
 | F17 | IR `Function` 没有属性（`readnone`/`nounwind`/`optsize`/`minsize`/`alwaysinline`…）；AST 的 `IsInline()`/`IsNoreturn()` 未传入 IR | `include/bcc/ir/function.hh:15-68`、`include/bcc/ast/decl.hh:208-209` | IPO、GlobalOpt、DSE 精度、`-Os`/`-Oz` 均需先补属性 |
 | F18 | 指令没有源码位置（无 DebugLoc） | `include/bcc/ir/instruction.hh:72-115` | remark 只能定位到函数名 + IR 值名 |
 | F19 | 类型集合：`i1/i8/i16/i32/i64`、`float/double`、opaque `ptr`、数组、带填充字段的结构体、函数类型 | `include/bcc/ir/type.hh:12-21`、`ir_context.hh:32-40` | 无 i128、无向量；折叠按这些宽度打表即可 |
-| F20 | `fcmp` 谓词只有 6 个有序谓词 + `une`；没有 `fneg`、`frem`，负号用 `fsub -0.0, v` | `include/bcc/ir/instruction.hh:57-62, 220-225`、`codegen_expr.cc:473-475` | FP 化简范围有限；无 fast-math，禁止 FP 再结合 |
-| F21 | 结构体带显式填充字段；union 是 `[N x i8]`；允许整体聚合类型的 `load`/`store` | `src/codegen/codegen_types.cc`、`codegen_expr.cc:933-938` | SROA 切分要处理填充字段；聚合拷贝不是 `memcpy` intrinsic |
+| F20 | `fcmp` 谓词只有 6 个有序谓词 + `une`；没有 `fneg`、`frem`，负号用 `fsub -0.0, v` | `include/bcc/ir/instruction.hh:57-62, 220-225`、`codegen_expr_scalar.cc` | FP 化简范围有限；无 fast-math，禁止 FP 再结合 |
+| F21 | 结构体带显式填充字段；union 是 `[N x i8]`；允许整体聚合类型的 `load`/`store` | `src/codegen/record_layout_builder.cc`、`codegen_expr_agg.cc:8-13` | SROA 切分要处理填充字段；聚合拷贝不是 `memcpy` intrinsic |
 | F22 | 名字只是打印提示（`%retval`、`%x.addr`），不是语义 | `include/bcc/ir/value.hh:28-30`、`ir_printer.hh:12-14` | **禁止**基于名字做变换判断，只能用结构匹配 |
 | F23 | `Module::GetFunction(name)` 是线性扫描；声明只在被引用时打印（`IsUsed()`） | `include/bcc/ir/module.hh:47-52`、`function.hh:57-58` | 模块级 pass 自建名字表；`IsUsed` 只由 codegen 维护 |
 | F24 | 没有文本 IR 解析器：IR 只能由 codegen 或 `IRBuilder` 产生 | 全仓库无 `ir_parser` | 测试输入以 C 源码为主（见 `testing-and-verification.md`） |

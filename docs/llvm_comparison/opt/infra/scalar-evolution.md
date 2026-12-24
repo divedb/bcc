@@ -204,7 +204,7 @@ loop-interchange)`、`loop-unroll<O2>`）。O1 与 O2 都有这段；O3 额外�
 | `SCEVTruncate/ZeroExtend/SignExtend` | 做（AddRec 整体换型） | 11 种 cast 中的 3 种整数 cast（F19：仅 `i1/i8/i16/i32/i64`） |
 | `SCEVUDivExpr` | 不做 | LSR 的精确除法才需要；`sdiv/udiv` 出现在 AddRec 步长里的场景 bcc 暂无消费者 |
 | `SCEVSMaxExpr/UMaxExpr` | 不做（阶段 2 随 `smax` 型出口计数补） | bcc 先支持 `ult/slt` + 常量步长的直接求解，不需要 max 归一化 |
-| 指针 SCEV | 做指针 AddRec：`{@a,+,4}<L>`，仅限 **GEP 单下标 i64、基址是 SCEVUnknown/常量全局**的 bcc 形态（`codegen_expr.cc:45-57, 558-570` 的 `arrayidx`/`add.ptr`） | 字段形态（`i32 0, i32 k` 常量）无循环维度，折叠进基址偏移；`i8` 字节偏移形态同数组形态处理 |
+| 指针 SCEV | 做指针 AddRec：`{@a,+,4}<L>`，仅限 **GEP 单下标 i64、基址是 SCEVUnknown/常量全局**的 bcc 形态（`codegen_expr.cc`、`codegen_expr_scalar.cc` 的 `arrayidx`/`add.ptr`） | 字段形态（`i32 0, i32 k` 常量）无循环维度，折叠进基址偏移；`i8` 字节偏移形态同数组形态处理 |
 
 **(2) 唯一化用 `std::unordered_map`（结构键 → SCEV*）而不是 FoldingSet。**
 键 = `(kind, type, operands...)` 的规范化 tuple（操作数指针已排序）；`ScalarEvolution`

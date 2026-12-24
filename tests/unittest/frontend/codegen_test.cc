@@ -1,7 +1,7 @@
 #include <sstream>
 #include <string>
 
-#include "bcc/codegen/codegen_module.hh"
+#include "bcc/codegen/module_builder.hh"
 #include "bcc/ir/ir_printer.hh"
 #include "bcc/ir/module.hh"
 #include "bcc/ir/verifier.hh"
@@ -19,8 +19,7 @@ class CodeGenTest : public FrontendTest {
     Parse(code);
     EXPECT_EQ(NumErrors(), 0u) << "input does not sema-check";
     module_ = std::make_unique<ir::Module>();
-    codegen::CodeGenModule cgm(*ctx_, *diags_, *module_);
-    cgm.EmitTranslationUnit();
+    EXPECT_TRUE(codegen::EmitModule(*ctx_, *diags_, *module_));
     std::ostringstream os;
     ir::IRPrinter printer(os);
     printer.Print(*module_);
@@ -345,8 +344,7 @@ TEST_F(CodeGenTest, VLADiagnosed) {
   Parse("void f(int n) { int a[n]; a[0] = 1; }");
   ASSERT_EQ(NumErrors(), 0u);
   ir::Module module;
-  codegen::CodeGenModule cgm(*ctx_, *diags_, module);
-  cgm.EmitTranslationUnit();
+  EXPECT_FALSE(codegen::EmitModule(*ctx_, *diags_, module));
   EXPECT_TRUE(HasDiag(diag::err_codegen_cannot_compile));
 }
 

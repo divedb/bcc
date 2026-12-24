@@ -2,13 +2,13 @@
 
 #include <map>
 
+#include "abi.hh"
 #include "bcc/ast/ast_context.hh"
 #include "bcc/ast/decl.hh"
 #include "bcc/ast/type.hh"
-#include "bcc/codegen/abi.hh"
-#include "bcc/codegen/codegen_value.hh"
 #include "bcc/ir/ir_context.hh"
 #include "bcc/ir/type.hh"
+#include "record_layout.hh"
 
 namespace bcc::codegen {
 
@@ -37,21 +37,13 @@ class CodeGenTypes {
   ///        memoized per canonical type. Implementation in abi.cc.
   const AbiFunctionInfo& ArrangeFunction(QualType t);
 
-  struct RecordInfo {
-    ir::StructType* type = nullptr;
-    /// IR field index of each non-bit-field FieldDecl.
-    std::map<const FieldDecl*, unsigned> field_index;
-    /// Storage info for each bit-field FieldDecl.
-    std::map<const FieldDecl*, BitFieldInfo> bit_fields;
-  };
-
   const RecordInfo& GetRecordInfo(const RecordDecl* record);
 
  private:
-  /// Classifies one C parameter / return value (abi.cc).
+  /// Classifies one C parameter / return value (targets/x86_64.cc).
   AbiArgInfo ArrangeArg(QualType t, bool is_return);
   /// Synthesizes the first-class struct type for a two-piece coerced
-  /// return, memoized per canonical aggregate type (abi.cc).
+  /// return, memoized per canonical aggregate type (targets/x86_64.cc).
   const ir::Type* GetCoerceReturnType(QualType aggregate,
                                       const std::vector<AbiPiece>& pieces);
 

@@ -1,6 +1,6 @@
 #include <cassert>
 
-#include "bcc/codegen/codegen_function.hh"
+#include "codegen_function.hh"
 
 namespace bcc::codegen {
 

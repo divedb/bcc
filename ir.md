@@ -79,7 +79,7 @@ plus placement* (which block, which alloca, which linkage).
 ### 1.4 What we deliberately do NOT copy
 
 - **SysV ABI classification** (`CGCall.cpp`, `ABIInfo`) — *implemented
-  since 2026-12, see `src/codegen/abi.cc` and `docs/abi/README.md`.*
+  since 2026-12, see `src/codegen/targets/x86_64.cc` and `docs/abi/README.md`.*
   `FunctionType` carries `signext/zeroext/byval/sret` attributes;
   aggregates of at most two eightbytes are coerced into scalar pieces
   (`struct{int,int}` → `i64`), MEMORY-class aggregates go through
@@ -200,24 +200,32 @@ Notes:
 
 ## 3. AST → IR lowering (`bcc_codegen`)
 
-New library `bcc_codegen` (`include/bcc/codegen/`, `src/codegen/`),
-depending on `bcc_ast` + `bcc_ir` (+ diagnostics). Entry point:
+The `bcc_codegen` library depends on `bcc_ast` and `bcc_ir`. Drivers and
+tests use [module_builder.hh](include/bcc/codegen/module_builder.hh) with
+a checked translation unit and an empty, caller-owned module.
 
-```
-CodeGenModule cgm(ast_ctx, diags, module);
-cgm.EmitTranslationUnit();      // walks TranslationUnitDecl
+```cpp
+bcc::ir::Module module;
+if (!bcc::codegen::EmitModule(ast_ctx, diags, module)) return 1;
 ```
 
-File split mirrors Clang's:
+Implementation headers stay private to [src/codegen](src/codegen/).
 
 | bcc file | Clang counterpart | Contents |
 |---|---|---|
-| `codegen_module.cc` | `CodeGenModule.cpp` | top-level decl walk, global variables, function decl/def creation, linkage, string-literal uniquing, static-local globals |
-| `codegen_types.cc` | `CodeGenTypes.cpp` + `CGRecordLayoutBuilder.cpp` | `QualType → ir::Type` cache, record lowering + field maps |
-| `codegen_function.cc` | `CodeGenFunction.cpp` + `CGDecl.cpp` | prologue (param allocas), `ReturnBlock`, local `VarDecl` emission incl. initializers |
-| `codegen_stmt.cc` | `CGStmt.cpp` | statement dispatch, CFG construction |
-| `codegen_expr.cc` | `CGExpr.cpp` + `CGExprScalar.cpp` + `CGExprAgg.cpp` | `EmitLValue`, `EmitScalarExpr`, `EmitAggExpr`, `EmitBranchOnBool` |
-| `constant_emitter.cc` | `CGExprConstant.cpp` | initializer → `Constant` folding |
+| `module_builder.cc` | `ModuleBuilder.cpp` | Public entry point and lifetime of the translation unit's code generator |
+| `codegen_module.cc` | `CodeGenModule.cpp` | Top-level declarations, global definitions, linkage and string literals |
+| `codegen_types.cc` | `CodeGenTypes.cpp` | Cached conversion from `QualType` to `ir::Type` |
+| `record_layout_builder.cc` | `CGRecordLayoutBuilder.cpp` | Record lowering, field indices and bit-field storage |
+| `codegen_function.cc` | `CodeGenFunction.cpp` | Function prologue, return block and temporary storage |
+| `codegen_decl.cc` | `CGDecl.cpp` | Local declarations and initializers |
+| `codegen_stmt.cc` | `CGStmt.cpp` | Statement dispatch and CFG construction |
+| `codegen_expr.cc` | `CGExpr.cpp` | Lvalues and expression dispatch |
+| `codegen_expr_scalar.cc` | `CGExprScalar.cpp` | Scalar operations, conversions and conditional branches |
+| `codegen_expr_agg.cc` | `CGExprAgg.cpp` | Aggregate copies and initialization |
+| `codegen_call.cc` | `CGCall.cpp` | Call arguments and results |
+| `abi.cc`, `targets/x86_64.cc` | `CGCall.cpp`, `Targets/X86.cpp` | ABI signatures and x86-64 argument classification |
+| `constant_emitter.cc` | `CGExprConstant.cpp` | Static initializers |
 
 ### 3.1 Core value classes (ported from `CGValue.h`/`Address.h`)
 
@@ -420,7 +428,7 @@ silently mis-lowered.
 ## 4. Driver & testing
 
 - `bcc-cc1` gains `-emit-ir`: after a clean parse, runs
-  `CodeGenModule::EmitTranslationUnit()` and prints the module to stdout.
+  `bcc::codegen::EmitModule()` and prints the module to stdout.
 - Unit tests `tests/unittest/frontend/codegen_test.cc`: a `CodeGenTest`
   fixture (extends the existing `FrontendTest` pipeline) that lowers a
   source string and returns the printed IR; assertions are

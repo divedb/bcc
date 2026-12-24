@@ -77,7 +77,7 @@
 
 #include "../frontend/frontend_fixture.hh"
 
-#include "bcc/codegen/codegen_module.hh"
+#include "bcc/codegen/module_builder.hh"
 #include "bcc/ir/ir_printer.hh"
 #include "bcc/ir/module.hh"
 #include "gtest/gtest.h"
@@ -151,8 +151,7 @@ class AbiParamAttrTest : public FrontendTest {
     Parse(code);
     EXPECT_EQ(NumErrors(), 0u) << "test input does not sema-check";
     ir::Module module;
-    codegen::CodeGenModule cgm(*ctx_, *diags_, module);
-    cgm.EmitTranslationUnit();
+    EXPECT_TRUE(codegen::EmitModule(*ctx_, *diags_, module));
     std::ostringstream os;
     ir::IRPrinter printer(os);
     printer.Print(module);

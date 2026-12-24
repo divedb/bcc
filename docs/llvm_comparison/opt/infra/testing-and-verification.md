@@ -175,7 +175,7 @@ ctest --test-dir build -L host-clang
 #include <string_view>
 #include <vector>
 
-#include "bcc/codegen/codegen_module.hh"
+#include "bcc/codegen/module_builder.hh"
 #include "bcc/ir/ir_printer.hh"
 #include "bcc/ir/module.hh"
 #include "bcc/ir/verifier.hh"
@@ -215,8 +215,7 @@ class OptTest : public FrontendTest {
     Parse(code);
     ASSERT_EQ(NumErrors(), 0u) << "input does not sema-check";
     module_ = std::make_unique<ir::Module>();
-    codegen::CodeGenModule cgm(*ctx_, *diags_, *module_);
-    cgm.EmitTranslationUnit();
+    ASSERT_TRUE(codegen::EmitModule(*ctx_, *diags_, *module_));
     ASSERT_TRUE(ir::VerifyModule(*module_).empty()) << "codegen produced invalid IR";
   }
 

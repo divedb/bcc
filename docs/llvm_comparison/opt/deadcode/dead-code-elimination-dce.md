@@ -108,7 +108,7 @@ return:
 ```
 
 要点：`a+1;` 与 `a*2;` 是表达式语句（`EmitIgnoredExpr` 只发射计算、丢弃结果，
-`src/codegen/codegen_expr.cc:1121-1135`），所以 `%add1`/`%mul1` 在 `-O0` 就是死的；
+`src/codegen/codegen_expr.cc`），所以 `%add1`/`%mul1` 在 `-O0` 就是死的；
 `%x` 被写两次、从未读（`store i32 5` 是死存储）；块 `6:` 是 `return` 后的匿名不可达块
 （F11，`src/codegen/codegen_stmt.cc:214-217`）。
 

@@ -1,4 +1,4 @@
-#include "bcc/codegen/codegen_function.hh"
+#include "codegen_function.hh"
 
 #include <algorithm>
 #include <cassert>
@@ -142,46 +142,6 @@ void CodeGenFunction::EmitBlock(ir::BasicBlock* bb) {
 bool CodeGenFunction::HaveInsertPoint() const noexcept {
   ir::BasicBlock* cur = builder_.GetInsertBlock();
   return cur != nullptr && !cur->IsTerminated();
-}
-
-void CodeGenFunction::EmitDecl(const Decl* d) {
-  if (const auto* vd = d->As<VarDecl>()) {
-    if (!vd->As<ParmVarDecl>()) EmitLocalVarDecl(vd);
-  }
-  // Typedefs, tags, static asserts: no code.
-}
-
-void CodeGenFunction::EmitLocalVarDecl(const VarDecl* vd) {
-  if (vd->GetStorageClass() == StorageClass::kStatic) {
-    cgm_.CreateStaticLocal(vd, fn_->GetName());
-    return;
-  }
-  if (vd->GetStorageClass() == StorageClass::kExtern) {
-    cgm_.GetOrCreateGlobal(vd);
-    return;
-  }
-
-  QualType t = vd->GetType();
-  if (t.GetCanonical().GetTypePtr()->GetTypeClass() ==
-      TypeClass::kVariableArray) {
-    cgm_.ErrorUnsupported(vd->GetLocation(), "variable length array");
-    return;
-  }
-
-  uint64_t align = Ast().GetTypeAlign(t);
-  ir::Value* slot =
-      builder_.CreateAlloca(ConvertType(t), align, std::string(vd->GetName()));
-  Address addr(slot, align);
-  local_addrs_[vd] = addr;
-
-  if (!vd->HasInit()) return;
-  const Expr* init = vd->GetInit();
-  if (t->IsAggregateType() || t->IsUnionType()) {
-    EmitAggExpr(init, addr);
-  } else {
-    const ir::Value* v = EmitScalarExpr(init);
-    if (v) builder_.CreateStore(v, addr.ptr, addr.align);
-  }
 }
 
 Address CodeGenFunction::CreateTempAlloca(QualType type, std::string name) {

@@ -8,8 +8,8 @@
 #include "bcc/ast/decl.hh"
 #include "bcc/ast/expr.hh"
 #include "bcc/basic/diagnostic.hh"
-#include "bcc/codegen/codegen_types.hh"
 #include "bcc/ir/module.hh"
+#include "codegen_types.hh"
 
 namespace bcc::codegen {
 

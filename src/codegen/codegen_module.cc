@@ -1,8 +1,9 @@
-#include "bcc/codegen/codegen_module.hh"
+#include "codegen_module.hh"
 
 #include <cassert>
 
-#include "bcc/codegen/codegen_function.hh"
+#include "codegen_function.hh"
+#include "constant_emitter.hh"
 
 namespace bcc::codegen {
 
@@ -138,6 +139,11 @@ ir::GlobalVariable* CodeGenModule::CreateStaticLocal(
   globals_.emplace(std::move(name), gv);
   static_locals_.emplace(vd, gv);
   return gv;
+}
+
+const ir::Constant* CodeGenModule::EmitConstantInit(const Expr* init,
+                                                    QualType type) {
+  return ConstantEmitter(*this).Emit(init, type);
 }
 
 const ir::Constant* CodeGenModule::EmitNullConstant(QualType type) {

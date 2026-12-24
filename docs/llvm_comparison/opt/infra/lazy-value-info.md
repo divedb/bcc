@@ -189,7 +189,7 @@ CollectDominatingFacts(bb):
       if t 是 switch:
           for case i: if case 目标支配 bb: facts.push(等式 Fact{v == case_i})
   # && / || 链不需要特殊处理：codegen 把它们拆成了串行的 condbr
-  #   （src/codegen/codegen_expr.cc:857-871 的 EmitBranchOnBool），
+  #   （src/codegen/codegen_expr_scalar.cc 的 EmitBranchOnBool），
   #   每一段比较在它自己的块里有自己的边事实。
   return facts
 ```

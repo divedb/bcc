@@ -36,7 +36,7 @@
    §1.3）。
 
 **适用场景**：bcc `-O0` IR 里 cast 无处不在——C 的隐式整型提升/收窄、`!b` 的 `zext i1`、
-指针差值的 `ptrtoint`×2（`src/codegen/codegen_expr.cc:781-797`）。只要代码里有 `char`/
+指针差值的 `ptrtoint`×2（`src/codegen/codegen_expr_scalar.cc`）。只要代码里有 `char`/
 `short`/`_Bool`/显式转换，本子策略就有输入。
 
 ### 1.2 触发条件、前置条件与限制
@@ -52,7 +52,7 @@
 | L3 | 整数运算无 `nsw/nuw/exact` 标志（红线 R2） | 架构总览 §3.2 F13、§5.3 R2 | 一切依赖溢出标志的推理禁用；§3.2 论证哪些折叠**不需要**标志 |
 | L4 | FP 只有 `float/double`，无 fast-math（红线 R3） | 架构总览 F20、R3 | 只允许逐位等价的 FP 折叠（`fpext(fptrunc)` 不折叠，`fptrunc(fpext)` 折叠） |
 | L5 | 无 `select`、无向量、无 intrinsic | 架构总览 F14/F15 | `FoldOpIntoSelect`（:245）、向量规则（:697 起）不适用 |
-| L6 | 指针为 opaque `ptr`，`intptr` 固定 i64 | `include/bcc/ir/type.hh`；指针差用 i64（`codegen_expr.cc:784-787`） | `visitIntToPtr`/`visitPtrToInt` 开头的“归一到 intptr 宽度”分支恒为无操作 |
+| L6 | 指针为 opaque `ptr`，`intptr` 固定 i64 | `include/bcc/ir/type.hh`；指针差用 i64（`codegen_expr_scalar.cc`） | `visitIntToPtr`/`visitPtrToInt` 开头的“归一到 intptr 宽度”分支恒为无操作 |
 
 **前置**：宿主框架（工作列表、`ReplaceInstUsesWith`、`Builder`）；`Use`/RAUW/替换指令原语
 （`ir-mutation-foundation.md` §4.2–4.4）；`InstructionSimplify` 的 `SimplifyCastInst` 入口
@@ -312,7 +312,7 @@ legalization。
 | `IRContext::GetInt/GetFP/GetNullPtr/GetUndef`，常量唯一化 | `include/bcc/ir/ir_context.hh:64-72` | `and` 掩码常量、常量折叠判定 |
 | `ConstantInt::GetValue/GetSExtValue/IsZero` | `include/bcc/ir/value.hh:104-121` | 掩码计算、模运算求值 |
 | `Type::As<IntegerType>()->GetBits()` | `include/bcc/ir/type.hh:65` | 宽度判断 |
-| codegen 的 cast 产生形态 | `src/codegen/codegen_expr.cc:268-317`（`EmitScalarConversion`）、`:388-445`（`EmitCastExpr`）、`:781-797`（指针差） | 测试样例设计依据（§7） |
+| codegen 的 cast 产生形态 | `src/codegen/codegen_expr_scalar.cc` 中的 `EmitScalarConversion`、`EmitCastExpr` 和 `EmitBinaryOperator`（指针差） | 测试样例设计依据（§7） |
 | `IRPrinter` 的 cast/算术打印 | `src/ir/ir_printer.cc:271-280` | 测试断言文本 |
 
 **需要新增（全部为提案）**：
@@ -349,7 +349,7 @@ legalization。
 CommonCastTransforms(c):
   1. SimplifyCastInst(op, src, dest_ty, query) 命中 → ReplaceInstUsesWith(c, v); true
      （含常量源 ConstantFoldCast；含 src 类型 == dest 的无操作 cast——codegen 对相同类型
-      不发 cast（codegen_expr.cc:292），但 pass 创建的指令可能）
+      不发 cast（codegen_expr_scalar.cc），但 pass 创建的指令可能）
   2. src 是 CastInst: r = EliminateCastPair(src, c)
        kNone  → 继续；kErase → 用 src 的源替换 c 的全部使用并删 c（first 随后死亡）
        其余   → 用新 op + src 的源重建 c

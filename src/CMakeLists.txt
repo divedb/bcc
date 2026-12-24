@@ -93,19 +93,7 @@ bcc_cc_library(
     ir/value.cc
 )
 
-# AST -> IR lowering, modeled on clang/lib/CodeGen.
-bcc_cc_library(
-  NAME codegen
-  SRCS
-    codegen/abi.cc
-    codegen/codegen_expr.cc
-    codegen/codegen_function.cc
-    codegen/codegen_module.cc
-    codegen/codegen_stmt.cc
-    codegen/codegen_types.cc
-    codegen/constant_emitter.cc
-  DEPS bcc::ast bcc::ir
-)
+add_subdirectory(codegen)
 
 # Standalone x86-64 assembler (AT&T syntax -> ELF64). Self-contained: it does
 # not depend on the C front-end libraries above.

@@ -322,7 +322,7 @@ discipline chosen instead)"）：red zone 只对叶函数安全，而 bcc 无法
 
 ### 3.1 现状
 
-- **bcc 的调用经由 LLVM**：`src/codegen/codegen_expr.cc` 对 `CallExpr` 直接
+- **bcc 的调用经由 LLVM**：`src/codegen/codegen_call.cc` 对 `CallExpr` 直接
   `builder_.CreateCall(...)`（:925），参数表示是 IR 值；寄存器分配、参数装载、
   `%al` 计数全部由外部 `llc` 完成。聚合按值传参在 IR 层面未拆分（无
   `{i64,double}` coerce 机制），`llc` 路线下这要求 IR 端先做 byval 指针化——即
@@ -514,7 +514,7 @@ void EmitRegisterSaveAreaSpill(MachineFunction& mf, int reg_save_fi);
 |---|---|---|
 | `include/bcc/abi/sysv_abi.hh` | 新增（规划） | 分类与规划 API（§4） |
 | `src/abi/sysv_abi.cc` | 新增（规划） | `Classify`（eightbyte/merge 规则）、`PlanCall`/`PlanReturn`/`PlanFormalArguments` |
-| `src/codegen/codegen_expr.cc` | 修改 | `CallExpr`：聚合实参 coerce/复制（≤16B 拆 8B 标量；>16B 复制到临时 + byval）；varargs 调用点计数传递 |
+| `src/codegen/codegen_call.cc` | 修改 | `CallExpr`：聚合实参 coerce/复制（≤16B 拆 8B 标量；>16B 复制到临时 + byval）；varargs 调用点计数传递 |
 | `src/codegen/codegen_function.cc` | 修改 | sret 返回的隐藏参数与 `rax` 回传；`__builtin_va_start` 的字段 store 展开 |
 | `include/bcc/mi/call_lowering.hh` / `src/mi/call_lowering.cc` | 新增（规划） | `EmitCall`/`EmitFormalArguments`/`EmitRegisterSaveAreaSpill`（§4） |
 | `src/mi/`（call 选择，随 B0/B1 落地） | 修改 | call MI 携带 caller-saved reg-mask 操作数 |

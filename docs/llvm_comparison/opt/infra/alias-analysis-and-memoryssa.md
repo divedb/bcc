@@ -76,7 +76,7 @@ entry:
 ```
 
 `field` 的字段 GEP 形态同文件：`%a = getelementptr inbounds %struct.S, ptr %1,
-i32 0, i32 0`（来自 `codegen_expr.cc:159-167`）。
+i32 0, i32 0`（来自 `codegen_expr.cc:146-152`）。
 
 **(b) LLVM 23.1.8 实测**（`opt -S -passes='function(mem2reg,print<memoryssa>)'
 -o /dev/null /tmp/optdoc/ir/mssa_loop.o0.ll`；样例 `int g; for(…){ g=i; acc+=g; }`）：
@@ -252,7 +252,7 @@ AA 按需构建，管线里显式出现的只有生命周期控制元素（`requ
 （PassRegistry.def:50,407-411）。bcc 不做管线化多提供者：**不做 `tbaa`/`scoped-noalias`**——
 输入是 `!tbaa` metadata，bcc 无 metadata（F15）；更重要的是语义原因：C 的 effective
 type / strict aliasing 规则在 bcc IR 中**没有任何信息**——union 被降为 `[N x i8]` 字节袋
-（`src/codegen/codegen_types.cc:127-131`：`info.type->SetBody({ir_.GetArrayType(ir_.GetInt8Type(), layout.size)}, …)`），
+（`src/codegen/record_layout_builder.cc`：`info.type->SetBody({ir_.GetArrayType(ir_.GetInt8Type(), layout.size)}, …)`），
 同一地址被 `i8` store 与 `i32` load 访问（§1.4 样例 `pun`）。基于"访问类型不同 ⇒
 NoAlias"的 TBAA 结论在这里是**错误**的；类型双关必须判 MayAlias。除非将来落地 TBAA
 元数据并在 codegen 从 AST 类型安全生成，否则禁止任何基于类型的别名假设。**不做
@@ -263,9 +263,9 @@ NoAlias"的 TBAA 结论在这里是**错误**的；类型双关必须判 MayAlia
 
 | 形态 | 来源 | 样例（§1.4 实测 IR） |
 |---|---|---|
-| 数组下标：`gep T, ptr, i64 idx`（单下标 i64） | `codegen_expr.cc:45-57`（`EmitIndexAsI64` 保证 i64，:542-556） | `%arrayidx = getelementptr inbounds i8, ptr %u, i64 0` |
-| 结构体字段：`gep %struct.S, ptr, i32 0, i32 k` | `codegen_expr.cc:159-167` | `%a = getelementptr inbounds %struct.S, ptr %1, i32 0, i32 0` |
-| 字节偏移（位域单元/指针加减）：`gep i8, ptr, i64 off` | `codegen_expr.cc:146-149, 1077-1081`；`add.ptr` :558-570 | `%bf.addr = getelementptr inbounds i8, ptr %u, i64 off` |
+| 数组下标：`gep T, ptr, i64 idx`（单下标 i64） | `codegen_expr.cc:33-44`（`EmitIndexAsI64` 保证 i64，见 `codegen_expr_scalar.cc`） | `%arrayidx = getelementptr inbounds i8, ptr %u, i64 0` |
+| 结构体字段：`gep %struct.S, ptr, i32 0, i32 k` | `codegen_expr.cc:146-152` | `%a = getelementptr inbounds %struct.S, ptr %1, i32 0, i32 0` |
+| 字节偏移（位域单元/指针加减）：`gep i8, ptr, i64 off` | `codegen_expr.cc:132-135`、`codegen_expr_agg.cc` 和 `codegen_expr_scalar.cc` 中的 `add.ptr` | `%bf.addr = getelementptr inbounds i8, ptr %u, i64 off` |
 
 消歧四步（对应 LLVM `aliasGEP`，`llvm/lib/Analysis/BasicAliasAnalysis.cpp:1114` 的
 常量偏移子集）：① 基址相同（`IRContext` 唯一化使常量比较为指针比较）→ 计算两条 GEP

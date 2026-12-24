@@ -148,7 +148,7 @@ MMIO / sig_atomic_t 场景语义错误。
 ### 5. VLA
 
 `AllocaInst` 没有元素个数操作数;`VariableArrayType` 降级为 `[0 x T]`
-占位(`codegen_types.cc:52-57`),`codegen_function.cc:101` 直接报
+占位(`codegen_types.cc:52-57`),`codegen_decl.cc` 直接报
 `err_codegen_cannot_compile`。
 
 - **clang**:`%a = alloca i32, i64 %n` + `llvm.stacksave` / `llvm.stackrestore`
@@ -188,7 +188,7 @@ IR 侧 `{T,T}` 聚合已够用,缺的是前端与运算展开。
 
 bcc 的 IR 属性系统**已落地第一层**(2026-12):`FunctionType` 携带
 `ParamAttr`(`signext/zeroext/byval/sret`),定义/声明/调用点三处一致
-(`include/bcc/ir/type.hh`;codegen 分类器 `src/codegen/abi.cc`;互操作
+(`include/bcc/ir/type.hh`;codegen 分类器 `src/codegen/targets/x86_64.cc`;互操作
 测试 `tests/unittest/ir/abi_param_attr_test.cc`,规范出处
 `docs/abi/README.md`)。仍缺:
 
@@ -213,7 +213,7 @@ bcc 的 IR 属性系统**已落地第一层**(2026-12):`FunctionType` 携带
 
 ### 9. struct 按值传参/返回(SysV ABI 分类)——已完成
 
-按 x86-64 psABI §3.2.3 实现(分类器 `src/codegen/abi.cc`,字节级
+按 x86-64 psABI §3.2.3 实现(分类器 `src/codegen/targets/x86_64.cc`,字节级
 INTEGER/SSE eightbyte 分类):
 
 - ≤2 个 eightbyte 的聚合 → **coercion** 为标量片段

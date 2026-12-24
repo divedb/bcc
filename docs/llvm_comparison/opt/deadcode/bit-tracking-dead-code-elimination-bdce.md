@@ -44,7 +44,7 @@ vs `dce-NumInstsRemoved`，`value-tracking.md` §3.5 E9）。
 
 **适用场景**：位操作密集的代码（掩码提取、位域读写、哈希混合、符号扩展链）。bcc 的
 codegen 对位域的访问就是"`load` 整个存储单元 + `shl`/`ashr` + `and`"
-（`src/codegen/codegen_expr.cc:146-149` 的字节偏移 GEP 形态），bdce 对这类形态是直接消费者。
+（`src/codegen/codegen_expr.cc:132-135` 的字节偏移 GEP 形态），bdce 对这类形态是直接消费者。
 
 ### 1.2 触发条件、前置条件与限制
 
