@@ -115,38 +115,17 @@ MMIO / sig_atomic_t 场景语义错误。
 
 ## P1 — 表达力硬缺口(能 parse / 该支持但直接报错)
 
-### 3. ConstantExpr(最实际的硬伤)
+### 3. ConstantExpr 与静态地址初始化
 
-带偏移/强转的静态初始化器目前 Sema 先挡
-("initializer element is not a compile-time constant"),
-codegen 层同样降不下来(`src/codegen/constant_emitter.cc:338`):
+已支持常量 GEP、`inttoptr` 和 `ptrtoint`，由 `IRContext` 统一管理。
+静态初始化器可引用 `&arr[3]`、`&s.f`、`a + 3` 和 `(int*)0x1000`。
+参见 [ConstantExpr 的唯一化与替换](ir/design/value-user-use.md) 和
+`CodeGenTest.StaticAddressExpressions`。
 
-- `int *p = &arr[3];`、`int *p = &s.f;` —— `constant_emitter.cc` 地址 relocation
-- `int *p = (int*)0x1000;` —— `constant_emitter.cc:338`("no inttoptr constant exprs")
-
-- **clang**:`@p = global ptr getelementptr (i8, ptr @arr, i64 12)`、
-  `@r = global ptr getelementptr (i8, ptr @s, i64 8)`、
-  `@v = global ptr inttoptr (i64 4096 to ptr)`
-- 需要:constant GEP / inttoptr / ptrtoint(可顺带 bitcast)常量节点;
-  Sema 常量求值(`sema_init.cc` 已识别"地址±整数常量"形态)与 codegen 两层打通
-- **2026-12-23 实测补充(属性阶段 1 布局测试触发)**:Sema 侧缺口比
-  codegen 层更靠前也更宽——常量求值器只折叠**直接对象地址**
-  (`&x`、数组退化 `a`),一切带成员访问或元素下标的 LValue 路径
-  全部判非常量:
-  - `&(((T*)0)->m)` —— offsetof 定义式;`_Static_assert(offsetof(...))`
-    报 `err_static_assert_expression_is_not_constant`(**ICE 维度**,
-    不止初始化器)。sqlite3.c 远端基线普查中 102 个
-    "initializer element is not a compile-time constant" 的最大来源
-    (`&sqlite3UpperToLower[256-OP_Ne]` 同族)
-  - `&g.m`(具名对象的成员路径)、`&arr[2]`(常量下标)——同样
-    `err_init_element_not_constant`
-  - **特征测试已钉死**:`tests/unittest/frontend/sema_test.cc` 的
-    `OffsetofStyleAddressConstantsNotYetFoldable`(含可折叠对照例;
-    断言即当前失败诊断,LValue 路径落地后翻转断言即为验收)
-  - 需要:APValue LValue(base 符号 + 字节偏移)求值路径——
-    `&(((T*)0)->m)` 即"LValue(空基址, 偏移=成员 offset)转整数"的
-    特例,与 `&arr[3]`/`&s.f` 同一机制;`docs/design/attribute.md`
-    §4.5 的布局断言测试当前被迫用 sizeof 推断绕开此缺口
+- 仍需在前端常量求值器中计算成员的具体字节偏移，使
+  `_Static_assert(offsetof(struct P, x) == 4, "...")` 能作为整数常量表达式求值。
+  参见 `SemaTest.OffsetofNotYetAnIntegerConstantExpression` 和
+  `docs/design/attribute.md` §4.5。
 - 连带问题:union 固定降成 `{[size x i8]}`,含指针成员的常量初始化
   (`union u = { .p = &x };`)序列化不了 relocation(`constant_emitter.cc`
   头部注释已列)。修法:union 存储类型按初始化器选成员类型(参考 Clang
@@ -305,7 +284,7 @@ definition 已由两遍 emit 解决,`common` 非必需 → 低优先级。
 2. **P0**:atomic(load/store 标志 + atomicrmw/cmpxchg/fence + stdatomic.h)
 3. **崩溃 C1–C3**:三处 pragma 段错误(先 ASan 定根因;阻塞 lexer 回归
    套件与 pp 回归第 184 号起的用例)
-4. **P1**:`ConstantExpr`(修掉唯一"能 parse 但降不下来"的初始化器硬报错)
+4. **P1**: 补齐 `offsetof` 的整数常量求值和 union 初始化器中的地址重定位
 4. **P1**:`va_arg`(intrinsics 机制 + kVAArg 指令,变参函数定义)
 5. **P1**:`_Thread_local`(parser + IR 两头补)
 6. **P1**:VLA(动态 alloca + stacksave/restore;或先声明 `__STDC_NO_VLA__`)

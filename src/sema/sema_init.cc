@@ -7,6 +7,31 @@ namespace bcc {
 
 namespace {
 
+bool IsConstantInitializer(const Sema& sema, const Expr* e);
+
+// The address of a subobject can be constant even when its value is not.
+bool HasConstantAddress(const Sema& sema, const Expr* e) {
+  e = e->IgnoreParens();
+  if (const auto* ref = e->As<DeclRefExpr>()) {
+    if (ref->GetDecl()->As<FunctionDecl>()) return true;
+    const auto* var = ref->GetDecl()->As<VarDecl>();
+    return var && var->HasStaticStorage();
+  }
+  if (const auto* sub = e->As<ArraySubscriptExpr>()) {
+    return IsConstantInitializer(sema, sub->GetBase()) &&
+           sema.EvaluateICE(sub->GetIdx()).has_value();
+  }
+  if (const auto* member = e->As<MemberExpr>()) {
+    return member->IsArrow() ? IsConstantInitializer(sema, member->GetBase())
+                             : HasConstantAddress(sema, member->GetBase());
+  }
+  if (const auto* unary = e->As<UnaryOperator>()) {
+    return unary->GetOpcode() == UnaryOperatorKind::kDeref &&
+           IsConstantInitializer(sema, unary->GetSubExpr());
+  }
+  return e->As<StringLiteral>() != nullptr;
+}
+
 /// True if \p e (after implicit conversions) is a valid static-storage
 /// constant initializer (C11 6.7.9p4: constant expressions or string
 /// literals; address constants for pointers).
@@ -30,27 +55,16 @@ bool IsConstantInitializer(const Sema& sema, const Expr* e) {
       }
       return true;
     }
-    case StmtClass::kDeclRefExpr: {
-      // An array or function decays to an address constant.
-      const auto* ref = static_cast<const DeclRefExpr*>(inner);
-      if (ref->GetDecl()->GetKind() == DeclKind::kFunction) return true;
-      if (const auto* vd = ref->GetDecl()->As<VarDecl>()) {
-        return vd->HasStaticStorage() && vd->GetType()->IsArrayType();
-      }
-      return false;
-    }
+    case StmtClass::kDeclRefExpr:
+    case StmtClass::kMemberExpr:
+    case StmtClass::kArraySubscriptExpr:
+      return (inner->GetType()->IsArrayType() ||
+              inner->GetType()->IsFunctionType()) &&
+             HasConstantAddress(sema, inner);
     case StmtClass::kUnaryOperator: {
-      // &object with static storage duration is an address constant.
-      const auto* uo = static_cast<const UnaryOperator*>(inner);
-      if (uo->GetOpcode() != UnaryOperatorKind::kAddrOf) return false;
-      const Expr* operand = uo->GetSubExpr()->IgnoreParens();
-      if (const auto* ref = operand->As<DeclRefExpr>()) {
-        if (ref->GetDecl()->GetKind() == DeclKind::kFunction) return true;
-        if (const auto* vd = ref->GetDecl()->As<VarDecl>()) {
-          return vd->HasStaticStorage();
-        }
-      }
-      return false;
+      const auto* uo = inner->As<UnaryOperator>();
+      return uo->GetOpcode() == UnaryOperatorKind::kAddrOf &&
+             HasConstantAddress(sema, uo->GetSubExpr());
     }
     case StmtClass::kCStyleCastExpr:
       return IsConstantInitializer(

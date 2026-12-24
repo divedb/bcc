@@ -1,7 +1,11 @@
 #include "bcc/ir/value.hh"
 
 #include <cassert>
+#include <stdexcept>
+#include <unordered_set>
 #include <utility>
+
+#include "bcc/ir/ir_context.hh"
 
 namespace bcc::ir {
 
@@ -21,12 +25,40 @@ static bool TypesCompatible(const Value* from, const Value* to) noexcept {
          from->GetType() == to->GetType();
 }
 
+// Follow only expression operands. A global address is a leaf even if
+// the global has an initializer referring back to the value.
+static bool DependsOn(const ConstantExpr* root, const Value* value) {
+  std::vector<const ConstantExpr*> worklist{root};
+  std::unordered_set<const ConstantExpr*> seen;
+  while (!worklist.empty()) {
+    const auto* expr = worklist.back();
+    worklist.pop_back();
+    if (!seen.insert(expr).second) continue;
+    for (unsigned i = 0; i < expr->GetNumOperands(); ++i) {
+      const auto* operand = expr->GetOperand(i);
+      if (operand == value) return true;
+      if (const auto* child = operand->As<ConstantExpr>())
+        worklist.push_back(child);
+    }
+  }
+  return false;
+}
+
 void Value::ReplaceAllUsesWith(const Value* to) const {
   if (to == this) return;
   assert(TypesCompatible(this, to) && "RAUW with incompatible type");
-  // Use::Set unlinks from this list while we walk it, so repeatedly taking
-  // the head drains the list.
-  while (Use* u = use_list_) u->Set(to);
+  if (auto* expr = to->As<ConstantExpr>(); expr && DependsOn(expr, this))
+    throw std::invalid_argument("replacement would create a constant cycle");
+  // Rebuilding a constant can retire several uses. Always restart at the head.
+  while (Use* u = use_list_) {
+    if (auto* expr = u->GetUser()->As<ConstantExpr>()) {
+      if (!to->IsConstant())
+        throw std::invalid_argument("constant expression needs a constant");
+      expr->ctx_.ReplaceExprUses(expr, As<Constant>(), to->As<Constant>());
+    } else {
+      u->Set(to);
+    }
+  }
 }
 
 void Use::Init(User* user, unsigned idx, const Value* v) {
@@ -38,6 +70,8 @@ void Use::Init(User* user, unsigned idx, const Value* v) {
 
 void Use::Set(const Value* to) {
   if (to == val_) return;
+  if (user_ && user_->As<ConstantExpr>())
+    throw std::logic_error("cannot mutate an interned constant expression");
   assert(val_ != nullptr && "setting an uninitialized use slot");
   assert((!user_->IsConstant() || to->IsConstant()) &&
          "constant operands must remain constants");

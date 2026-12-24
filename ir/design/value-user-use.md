@@ -105,16 +105,29 @@ for (const Use* u = a->UseBegin(); u; u = u->GetNext()) {
 
 ### 替换一个值的全部引用
 
-`a->ReplaceAllUsesWith(x)` 通常缩写为 RAUW。每次替换都会改变当前节点的 `next_`，因此实现反复取旧链表的头节点，直到链表为空。
+`a->ReplaceAllUsesWith(x)` 通常缩写为 RAUW。实现每次都取旧链表的头节点，直到旧链表为空。普通操作数通过 `Use::Set` 更新。常量表达式由 `IRContext` 统一管理，替换时需要重建表达式。
 
-```cpp
-if (to == this) return;
-while (Use* u = use_list_) u->Set(to);
+替换前后类型必须兼容，常量使用者的操作数必须保持为常量。基本块的类型指针均为空，可以互相替换。
+
+假设旧值有 k 次引用，`GetNumUses()` 需要 O(k) 时间。只涉及普通操作数的 RAUW 也需要 O(k) 时间。涉及常量表达式时还要计算依赖检查、缓存查找和重建的开销。`UseEmpty()` 和 `HasOneUse()` 只检查链头或其后继，耗时 O(1)。
+
+### ConstantExpr 的唯一化与替换
+
+`IRContext::GetGEP`、`GetIntToPtr` 和 `GetPtrToInt` 先折叠简单情形，例如全零下标的 GEP 直接返回基址。其余表达式按操作码、结果类型、GEP 源元素类型和有序操作数指针序列查表。同一个上下文中的相同键对应同一个对象。源元素类型参与查找，因为 `ptr` 本身没有记录指针步长。
+
+```llvm
+@p = global ptr getelementptr (i32, ptr @a, i64 3)
+@q = global ptr getelementptr (i32, ptr @a, i64 3)
 ```
 
-假设旧值有 k 次引用，RAUW 和 `GetNumUses()` 都需要 O(k) 时间。`UseEmpty()` 和 `HasOneUse()` 只检查链头或其后继，耗时 O(1)。
+上例中，两个初始化器各自引用同一个 `ConstantExpr`，表达式只占用 `@a` 链表中的一个节点。直接修改其操作数会破坏缓存键，因此 `Use::Set` 拒绝这种操作。将 `@a` 的所有引用替换为 `@b` 时，IRContext 执行以下步骤。
 
-替换前后必须类型兼容。基本块的类型指针均为空，可以互相替换。常量使用者的操作数必须保持为常量。当前实现通过调试断言检查这些约束。
+1. 收集旧表达式的操作数，一次替换所有匹配位置。
+2. 通过同一工厂折叠、复用或新建表达式。
+3. 递归替换旧表达式的使用者，包括嵌套表达式和全局初始化器。
+4. 从缓存删除旧表达式，析构时解除其操作数的引用。调用方不能跨此次替换保留被删除节点的指针。
+
+详见[表达式工厂与重建逻辑](../../src/ir/constant_expr.cc)和[唯一化测试](../../tests/unittest/ir/constant_expr_test.cc)。
 
 ## 存储与生命周期
 

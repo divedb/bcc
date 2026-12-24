@@ -84,12 +84,27 @@ class IRContext {
   /// include any trailing NUL.
   const ConstantString* GetString(std::string bytes);
 
+  /// Fold trivial cases and intern the remaining address expressions.
+  /// Operands and types must belong to this context.
+  const Constant* GetIntToPtr(const Constant* value);
+  const Constant* GetPtrToInt(const Constant* value, const IntegerType* dest);
+  const Constant* GetGEP(const Type* source, const Constant* base,
+                         std::vector<const Constant*> indices);
+
   /// Not uniqued (owned only): explicit aggregate initializer.
   const ConstantAggregate* GetAggregate(const Type* type,
                                         std::vector<const Constant*> elems);
 
  private:
   friend class Module;
+  friend class Value;
+  using ExprKey = std::tuple<Opcode, const Type*, const Type*,
+                             std::vector<const Constant*>>;
+  const ConstantExpr* InternExpr(Opcode op, const Type* result,
+                                 const Type* source,
+                                 std::vector<const Constant*> operands);
+  void ReplaceExprUses(ConstantExpr* expr, const Constant* from,
+                       const Constant* to);
   void DropConstantReferences() noexcept;
 
   std::unique_ptr<Type> void_type_;
@@ -134,6 +149,7 @@ class IRContext {
   std::map<const Type*, std::unique_ptr<ConstantAggregateZero>> agg_zeros_;
   std::map<std::string, std::unique_ptr<ConstantString>> strings_;
   std::vector<std::unique_ptr<ConstantAggregate>> aggregates_;
+  std::map<ExprKey, std::unique_ptr<ConstantExpr>> expressions_;
 };
 
 }  // namespace bcc::ir

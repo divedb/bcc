@@ -105,7 +105,7 @@ void IRPrinter::Print(const Module& module) {
   }
 
   for (const auto& f : module.GetFunctions()) {
-    if (!f->IsDeclaration() || !f->IsUsed()) continue;
+    if (!f->IsDeclaration() || (!f->IsUsed() && f->UseEmpty())) continue;
     if (!first) os_ << "\n";
     first = false;
     PrintFunctionDeclaration(*f);
@@ -400,6 +400,19 @@ std::string IRPrinter::ConstantStr(const Constant* c) {
     case ValueKind::kConstantString:
       return "c\"" + EscapeStringBytes(c->As<ConstantString>()->GetBytes()) +
              "\"";
+    case ValueKind::kConstantExpr: {
+      const auto* expr = c->As<ConstantExpr>();
+      std::string s(GetOpcodeName(expr->GetOpcode()));
+      s += " (";
+      if (expr->GetOpcode() == Opcode::kGEP) {
+        s += TypeStr(expr->GetSourceType());
+        for (unsigned i = 0; i < expr->GetNumOperands(); ++i)
+          s += ", " + TypedRef(expr->GetOperand(i));
+      } else {
+        s += TypedRef(expr->GetOperand(0)) + " to " + TypeStr(expr->GetType());
+      }
+      return s + ")";
+    }
     case ValueKind::kConstantAggregate: {
       const auto* agg = c->As<ConstantAggregate>();
       const bool is_struct = agg->GetType()->IsStruct();

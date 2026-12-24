@@ -34,6 +34,32 @@ class CodeGenTest : public FrontendTest {
   std::unique_ptr<ir::Module> module_;
 };
 
+TEST_F(CodeGenTest, StaticAddressExpressions) {
+  std::string ir = EmitIR(R"(
+    int a[8];
+    int *p = &a[3];
+    int *q = a + 3;
+    int *r = 3 + a;
+    int *raw = (int *)123;
+    unsigned long bits = (unsigned long)&a[1];
+    struct S { char a; int b; } s;
+    int *fields[] = { &s.b, &a[0] };
+    int matrix[3][4];
+    int *m = &matrix[1][2];
+  )");
+  ASSERT_EQ(NumErrors(), 0u);
+  const auto* p = module_->GetGlobal("p")->GetInitializer();
+  ASSERT_NE(p, nullptr);
+  EXPECT_EQ(p, module_->GetGlobal("q")->GetInitializer());
+  EXPECT_EQ(p, module_->GetGlobal("r")->GetInitializer());
+  EXPECT_TRUE(Contains(ir, "getelementptr (i32, ptr @a, i64 3)"));
+  EXPECT_TRUE(Contains(ir, "inttoptr (i64 123 to ptr)"));
+  EXPECT_TRUE(Contains(ir, "ptrtoint (ptr getelementptr (i32, ptr @a, i64 1) to i64)"));
+  EXPECT_TRUE(Contains(ir, "getelementptr (%struct.S, ptr @s, i32 0, i32 2)"));
+  EXPECT_TRUE(Contains(ir, "getelementptr ([4 x i32], ptr @matrix, i64 1)"));
+  EXPECT_TRUE(ir::VerifyModule(*module_).empty());
+}
+
 TEST_F(CodeGenTest, ReturnConstant) {
   std::string ir = EmitIR("int main(void) { return 42; }");
   EXPECT_TRUE(Contains(ir, "define i32 @main()"));

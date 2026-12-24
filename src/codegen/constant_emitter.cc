@@ -6,8 +6,7 @@
 // (which is integer-only and Sema-internal).
 //
 // Known v1 limits (reported as err_codegen_cannot_compile by the caller):
-// address constants with non-zero offsets (&arr[3], &s.b), non-zero
-// bit-field initializers, and union members that need pointer serialization.
+// non-zero bit-field initializers and union members requiring relocations.
 
 #include <cstring>
 #include <optional>
@@ -31,6 +30,7 @@ class ConstantEmitter {
   std::optional<int64_t> FoldInt(const Expr* e);
   std::optional<double> FoldFP(const Expr* e);
   const ir::Constant* FoldPointer(const Expr* e);
+  const ir::Constant* FoldAddress(const Expr* e);
   const ir::Constant* EmitArray(const Expr* e, QualType type);
   const ir::Constant* EmitRecord(const InitListExpr* e, QualType type);
   const ir::Constant* EmitStringForArray(const StringLiteral* s,
@@ -64,10 +64,15 @@ const ir::Constant* ConstantEmitter::Emit(const Expr* e, QualType dest_type) {
   const Type* canon = dest_type.GetCanonical().GetTypePtr();
 
   if (canon->IsIntegerType()) {
-    std::optional<int64_t> v = FoldInt(e);
-    if (!v) return nullptr;
     const auto* it =
         cgm_.GetTypes().Convert(dest_type)->As<ir::IntegerType>();
+    if (const auto* cast = e->IgnoreParens()->As<CastExpr>();
+        cast && cast->GetCastKind() == CastKind::kPointerToIntegral) {
+      const auto* ptr = FoldPointer(cast->GetSubExpr());
+      return ptr ? ir_.GetPtrToInt(ptr, it) : nullptr;
+    }
+    std::optional<int64_t> v = FoldInt(e);
+    if (!v) return nullptr;
     return ir_.GetInt(it, static_cast<uint64_t>(*v));
   }
   if (canon->IsFloatingType()) {
@@ -293,6 +298,47 @@ std::optional<double> ConstantEmitter::FoldFP(const Expr* e) {
   }
 }
 
+const ir::Constant* ConstantEmitter::FoldAddress(const Expr* e) {
+  e = e->IgnoreParens();
+  if (const auto* sl = e->As<StringLiteral>()) return cgm_.GetStringLiteral(sl);
+  if (const auto* ref = e->As<DeclRefExpr>()) {
+    if (const auto* vd = ref->GetDecl()->As<VarDecl>()) {
+      if (vd->HasStaticStorage()) return cgm_.GetOrCreateGlobal(vd);
+    }
+    if (const auto* fd = ref->GetDecl()->As<FunctionDecl>()) {
+      auto* fn = cgm_.GetOrCreateFunction(fd);
+      fn->SetUsed();
+      return fn;
+    }
+  }
+  if (const auto* sub = e->As<ArraySubscriptExpr>()) {
+    const auto* base = FoldPointer(sub->GetBase());
+    auto index = FoldInt(sub->GetIdx());
+    if (!base || !index) return nullptr;
+    return ir_.GetGEP(cgm_.GetTypes().Convert(e->GetType()), base,
+                      {ir_.GetInt64(*index)});
+  }
+  if (const auto* member = e->As<MemberExpr>()) {
+    const Expr* object = member->GetBase();
+    const auto* base = member->IsArrow() ? FoldPointer(object)
+                                         : FoldAddress(object);
+    if (!base || member->GetMember()->IsBitField()) return nullptr;
+    QualType type = object->GetType();
+    if (member->IsArrow()) type = type->GetPointeeType();
+    const auto* rd = type->AsCanonical<RecordType>()->GetDecl();
+    if (rd->IsUnion()) return base;
+    const auto& info = cgm_.GetTypes().GetRecordInfo(rd);
+    auto field = info.field_index.find(member->GetMember());
+    if (field == info.field_index.end()) return nullptr;
+    return ir_.GetGEP(info.type, base,
+                      {ir_.GetInt32(0), ir_.GetInt32(field->second)});
+  }
+  if (const auto* uo = e->As<UnaryOperator>();
+      uo && uo->GetOpcode() == UnaryOperatorKind::kDeref)
+    return FoldPointer(uo->GetSubExpr());
+  return nullptr;
+}
+
 const ir::Constant* ConstantEmitter::FoldPointer(const Expr* e) {
   switch (e->GetStmtClass()) {
     case StmtClass::kParenExpr:
@@ -309,33 +355,12 @@ const ir::Constant* ConstantEmitter::FoldPointer(const Expr* e) {
         case CastKind::kBitCast:
         case CastKind::kNoOp:
           return FoldPointer(sub);
-        case CastKind::kArrayToPointerDecay: {
-          const Expr* stripped = sub->IgnoreParens();
-          if (const auto* sl = stripped->As<StringLiteral>()) {
-            return cgm_.GetStringLiteral(sl);
-          }
-          if (const auto* dre = stripped->As<DeclRefExpr>()) {
-            if (const auto* vd = dre->GetDecl()->As<VarDecl>()) {
-              if (vd->HasStaticStorage()) return cgm_.GetOrCreateGlobal(vd);
-            }
-          }
-          return nullptr;
-        }
-        case CastKind::kFunctionToPointerDecay: {
-          const Expr* stripped = sub->IgnoreParens();
-          if (const auto* dre = stripped->As<DeclRefExpr>()) {
-            if (const auto* fd = dre->GetDecl()->As<FunctionDecl>()) {
-              ir::Function* fn = cgm_.GetOrCreateFunction(fd);
-              fn->SetUsed();
-              return fn;
-            }
-          }
-          return nullptr;
-        }
+        case CastKind::kArrayToPointerDecay:
+        case CastKind::kFunctionToPointerDecay:
+          return FoldAddress(sub);
         case CastKind::kIntegralToPointer: {
-          std::optional<int64_t> v = FoldInt(sub);
-          if (v && *v == 0) return ir_.GetNullPtr();
-          return nullptr;  // no inttoptr constant exprs in this IR
+          auto v = FoldInt(sub);
+          return v ? ir_.GetIntToPtr(ir_.GetInt64(*v)) : nullptr;
         }
         default:
           return nullptr;
@@ -344,18 +369,26 @@ const ir::Constant* ConstantEmitter::FoldPointer(const Expr* e) {
     case StmtClass::kUnaryOperator: {
       const auto* uo = e->As<UnaryOperator>();
       if (uo->GetOpcode() != UnaryOperatorKind::kAddrOf) return nullptr;
-      const Expr* sub = uo->GetSubExpr()->IgnoreParens();
-      if (const auto* dre = sub->As<DeclRefExpr>()) {
-        if (const auto* vd = dre->GetDecl()->As<VarDecl>()) {
-          if (vd->HasStaticStorage()) return cgm_.GetOrCreateGlobal(vd);
-        }
-        if (const auto* fd = dre->GetDecl()->As<FunctionDecl>()) {
-          ir::Function* fn = cgm_.GetOrCreateFunction(fd);
-          fn->SetUsed();
-          return fn;
-        }
-      }
-      return nullptr;  // &arr[k], &s.f: constant offsets not supported yet
+      return FoldAddress(uo->GetSubExpr());
+    }
+    case StmtClass::kBinaryOperator: {
+      const auto* bo = e->As<BinaryOperator>();
+      const bool subtract = bo->GetOpcode() == BinaryOperatorKind::kSub;
+      if (!subtract && bo->GetOpcode() != BinaryOperatorKind::kAdd)
+        return nullptr;
+      const Expr* ptr = bo->GetLHS();
+      const Expr* idx = bo->GetRHS();
+      if (!subtract && !ptr->GetType()->IsPointerType()) std::swap(ptr, idx);
+      if (!ptr->GetType()->IsPointerType()) return nullptr;
+      const auto* base = FoldPointer(ptr);
+      auto offset = FoldInt(idx);
+      if (!base || !offset) return nullptr;
+      uint64_t index = static_cast<uint64_t>(*offset);
+      if (subtract) index = 0 - index;
+      QualType pointee = ptr->GetType()->GetPointeeType();
+      if (!pointee->IsCompleteType() || pointee->IsFunctionType()) return nullptr;
+      const auto* elem = cgm_.GetTypes().Convert(pointee);
+      return ir_.GetGEP(elem, base, {ir_.GetInt64(index)});
     }
     default:
       return nullptr;

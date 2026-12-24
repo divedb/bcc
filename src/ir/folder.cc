@@ -166,7 +166,7 @@ const Constant* FoldICmp(CmpPredicate pred, const Value* lhs,
   };
   const auto* g1 = lhs->As<GlobalValue>();
   const auto* g2 = rhs->As<GlobalValue>();
-  if (is_null(lhs) || is_null(rhs) || (g1 != nullptr && g2 != nullptr)) {
+  if ((is_null(lhs) || g1) && (is_null(rhs) || g2)) {
     bool equal;
     if (is_null(lhs) && is_null(rhs)) {
       equal = true;
@@ -216,6 +216,13 @@ const Constant* FoldCast(Opcode op, const Value* v, const Type* dest,
   // A cast of undef is undef.
   if (v->As<ConstantUndef>() != nullptr) return ctx.GetUndef(dest);
 
+  if (const auto* c = v->As<Constant>()) {
+    if (op == Opcode::kIntToPtr && c->GetType()->IsInteger() && dest->IsPointer())
+      return ctx.GetIntToPtr(c);
+    if (op == Opcode::kPtrToInt && c->GetType()->IsPointer() && dest->IsInteger())
+      return ctx.GetPtrToInt(c, dest->As<IntegerType>());
+  }
+
   const auto* ci = v->As<ConstantInt>();
   if (ci != nullptr && IsIntTy(ci->GetType())) {
     const auto* src = ci->GetType()->As<IntegerType>();
@@ -239,9 +246,6 @@ const Constant* FoldCast(Opcode op, const Value* v, const Type* dest,
         if (dest->IsFloat()) r = static_cast<double>(static_cast<float>(r));
         return ctx.GetFP(dest, r);
       }
-      case Opcode::kIntToPtr:
-        if (a == 0) return ctx.GetNullPtr();
-        return nullptr;  // no ConstantExpr form (F15)
       default:
         return nullptr;
     }
@@ -281,11 +285,6 @@ const Constant* FoldCast(Opcode op, const Value* v, const Type* dest,
       default:
         return nullptr;
     }
-  }
-
-  // ptrtoint of null folds to zero (any width).
-  if (op == Opcode::kPtrToInt && v->As<ConstantNullPtr>() != nullptr) {
-    return ctx.GetInt(dest->As<IntegerType>(), 0);
   }
 
   return nullptr;

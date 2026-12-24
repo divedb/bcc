@@ -6,6 +6,7 @@
 #include <utility>
 #include <vector>
 
+#include "bcc/ir/opcode.hh"
 #include "bcc/ir/type.hh"
 #include "bcc/ir/use.hh"
 
@@ -23,6 +24,7 @@ enum class ValueKind : uint8_t {
   kConstantAggregateZero,
   kConstantString,
   kConstantAggregate,
+  kConstantExpr,
   kGlobalVariable,
   kFunction,
 };
@@ -74,7 +76,8 @@ class Value {
   /// IR transformation is built from. No-op when \p to is this. Debug-
   /// asserts type compatibility (equal types, or both branch targets).
   /// Const because it mutates the use graph, not the value itself — so it
-  /// applies to constants (uniqued, immortal) as well.
+  /// applies to constants as well. Dependent ConstantExpr nodes are
+  /// rebuilt and retired, invalidating pointers to those nodes.
   void ReplaceAllUsesWith(const Value* to) const;
 
   /// Number of uses; O(n) on the use list.
@@ -273,6 +276,37 @@ class ConstantAggregate final : public Constant {
   static bool ClassOf(const Value* v) noexcept {
     return v->GetValueKind() == ValueKind::kConstantAggregate;
   }
+};
+
+/// A context-uniqued operation on constants, independent of any basic block.
+/// Operand 0 is the cast input or GEP base. GEP indices follow in order.
+class ConstantExpr final : public Constant {
+ public:
+  Opcode GetOpcode() const noexcept { return opcode_; }
+  /// GEP source element type (opaque pointers do not encode it).
+  const Type* GetSourceType() const noexcept { return source_type_; }
+  const Constant* GetOperand(unsigned i) const noexcept {
+    return static_cast<const Constant*>(User::GetOperand(i));
+  }
+
+  static bool ClassOf(const Value* v) noexcept {
+    return v->GetValueKind() == ValueKind::kConstantExpr;
+  }
+
+ private:
+  friend class IRContext;
+  friend class Value;
+  ConstantExpr(IRContext& ctx, Opcode opcode, const Type* result,
+               const Type* source, const std::vector<const Constant*>& operands)
+      : Constant(ValueKind::kConstantExpr, result),
+        ctx_(ctx), opcode_(opcode), source_type_(source) {
+    ReserveOperands(operands.size());
+    for (const auto* operand : operands) AddOperand(operand);
+  }
+
+  IRContext& ctx_;
+  Opcode opcode_;
+  const Type* source_type_;
 };
 
 enum class Linkage : uint8_t {

@@ -83,6 +83,7 @@ bcc_cc_library(
 bcc_cc_library(
   NAME ir
   SRCS
+    ir/constant_expr.cc
     ir/folder.cc
     ir/instruction.cc
     ir/ir_context.cc

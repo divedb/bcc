@@ -56,6 +56,7 @@ bcc_cc_test(
     unittest/ir/ir_mutation_test.cc
     unittest/ir/verifier_test.cc
     unittest/ir/folder_test.cc
+    unittest/ir/constant_expr_test.cc
   DEPS bcc::ir
 )
 

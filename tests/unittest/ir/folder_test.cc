@@ -359,7 +359,7 @@ TEST_F(FolderTest, PtrAndUndefCasts) {
                   ->As<ConstantNullPtr>() != nullptr);
   EXPECT_EQ(FoldCast(Opcode::kIntToPtr, ctx_.GetInt64(0x1000),
                      ctx_.GetPointerType(), ctx_),
-            nullptr);
+            ctx_.GetIntToPtr(ctx_.GetInt64(0x1000)));
   // A cast of undef stays undef.
   EXPECT_TRUE(AsUndef(FoldCast(Opcode::kTrunc, ctx_.GetUndef(
                                                    ctx_.GetInt32Type()),

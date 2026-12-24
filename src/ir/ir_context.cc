@@ -30,6 +30,7 @@ IRContext::IRContext()
 IRContext::~IRContext() { DropConstantReferences(); }
 
 void IRContext::DropConstantReferences() noexcept {
+  for (const auto& [key, expr] : expressions_) expr->DropAllReferences();
   for (const auto& agg : aggregates_) agg->DropAllReferences();
 }
 
