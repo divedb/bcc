@@ -207,6 +207,38 @@ TEST_F(CodeGenTest, StructFieldAccess) {
       Contains(ir, "getelementptr inbounds %struct.P, ptr %0, i32 0, i32 2"));
 }
 
+TEST_F(CodeGenTest, UnionInitializersPreserveAddressConstants) {
+  const auto ir = EmitIR(R"(
+    int a[4];
+    int f(void);
+    union U { int *p; int (*fn)(void); char *s; char bytes[16]; };
+    extern union U u;
+    union U *alias = &u;
+    union U u = { .p = &a[2] };
+    union U table[] = { { .fn = f }, { .s = "hi" } };
+    union U zero = { .p = 0 };
+    int read(void) {
+      static int x = 7;
+      static union U local = { .p = &x };
+      return *local.p;
+    }
+  )");
+  ASSERT_EQ(NumErrors(), 0u);
+  EXPECT_TRUE(Contains(ir, "ptr getelementptr (i32, ptr @a, i64 2)"));
+  EXPECT_TRUE(Contains(ir, "[8 x i8] zeroinitializer"));
+  EXPECT_TRUE(Contains(ir, "ptr @f"));
+  EXPECT_TRUE(Contains(ir, "ptr @.str"));
+  EXPECT_TRUE(Contains(ir, "ptr @read.x"));
+  EXPECT_TRUE(Contains(ir, "@zero = global %union.U zeroinitializer"));
+  const auto* u = module_->GetGlobal("u");
+  ASSERT_NE(u, nullptr);
+  EXPECT_EQ(module_->GetGlobal("alias")->GetInitializer(), u);
+  EXPECT_EQ(u->GetValueType()->As<ir::StructType>()->GetSize(), 16u);
+  EXPECT_EQ(u->GetAlign(), 8u);
+  EXPECT_TRUE(module_->GetGlobal("table")->GetValueType()->IsArray());
+  EXPECT_TRUE(ir::VerifyModule(*module_).empty());
+}
+
 TEST_F(CodeGenTest, UnionIsByteBag) {
   std::string ir = EmitIR(
       "union U { int i; float f; };"

@@ -317,6 +317,33 @@ TEST_F(AbiParamAttrTest, UnsignedSmallIntParamCarriesZeroext) {
 // Interop level: bcc-lowered caller vs. system-compiler callee
 //===----------------------------------------------------------------------===//
 
+TEST_F(AbiParamAttrTest, UnionRelocationsMatchSystemCompiler) {
+  BCC_REQUIRE_INTEROP_TOOLS();
+  const std::string types = R"(
+    union U { int *p; int i; char bytes[16]; };
+    struct S { char tag; union U items[3]; int end; };
+  )";
+  const auto caller = types + R"(
+    extern int data[4];
+    struct S s = { 1, { { .p = &data[2] }, { .i = 42 }, { .p = 0 } }, 7 };
+    int check(void);
+    int main(void) {
+      static int x = 19;
+      static union U local = { .p = &x };
+      return *local.p != 19 || *s.items[0].p != 33 || check();
+    }
+  )";
+  const auto callee = types + R"(
+    int data[4] = { 11, 22, 33, 44 };
+    extern struct S s;
+    int check(void) {
+      return s.tag != 1 || s.items[0].p != &data[2] ||
+             s.items[1].i != 42 || s.items[2].p != 0 || s.end != 7;
+    }
+  )";
+  EXPECT_EQ(RunInterop(caller, callee), 0) << last_ir_;
+}
+
 TEST_F(AbiParamAttrTest, EightByteStructArgMatchesSystemCompiler) {
   BCC_REQUIRE_INTEROP_TOOLS();
 

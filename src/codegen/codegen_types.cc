@@ -4,6 +4,22 @@
 
 namespace bcc::codegen {
 
+const ir::StructType* CodeGenTypes::GetInitStructType(
+    QualType type, const std::vector<const ir::Constant*>& elements) {
+  std::vector<const ir::Type*> fields;
+  fields.reserve(elements.size());
+  for (const auto* element : elements) fields.push_back(element->GetType());
+  auto [it, inserted] = init_types_.try_emplace(
+      InitShape{type.GetCanonical().GetTypePtr(), fields});
+  if (inserted) {
+    auto* storage = ir_.CreateStructType("init");
+    storage->SetBody(std::move(fields), ast_.GetTypeSize(type),
+                     ast_.GetTypeAlign(type), /*is_packed=*/true);
+    it->second = storage;
+  }
+  return it->second;
+}
+
 const ir::Type* CodeGenTypes::Convert(QualType t) {
   const Type* canon = t.GetCanonical().GetTypePtr();
   auto it = cache_.find(canon);

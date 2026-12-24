@@ -357,6 +357,12 @@ class GlobalVariable final : public GlobalValue {
   const Constant* GetInitializer() const noexcept {
     return IsDeclaration() ? nullptr : GetOperand(0)->As<Constant>();
   }
+  /// Adopt the definition's storage type without invalidating existing
+  /// references to this global (all such references have opaque ptr type).
+  void ReplaceInitializer(const Constant& init) {
+    value_type_ = init.GetType();
+    SetInitializer(&init);
+  }
   void SetInitializer(const Constant* init) {
     if (IsDeclaration()) {
       if (init) AddOperand(init);

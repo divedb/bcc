@@ -76,7 +76,7 @@ void CodeGenModule::EmitGlobalVarDefinition(const VarDecl* vd) {
       ErrorUnsupported(vd->GetLocation(), "global initializer");
       init = EmitNullConstant(vd->GetType());
     }
-    gv->SetInitializer(init);
+    gv->ReplaceInitializer(*init);
     return;
   }
 
@@ -124,6 +124,14 @@ ir::GlobalVariable* CodeGenModule::CreateStaticLocal(
   }
 
   QualType t = vd->GetType();
+  // Register the symbol before folding its initializer, which may
+  // reference the static local itself.
+  ir::GlobalVariable* gv = module_.CreateGlobal(
+      name, types_.Convert(t), nullptr, ir::Linkage::kInternal,
+      t.GetCanonical().HasConst(), ast_.GetTypeAlign(t));
+  globals_.emplace(std::move(name), gv);
+  static_locals_.emplace(vd, gv);
+
   const ir::Constant* init = nullptr;
   if (vd->HasInit()) {
     init = EmitConstantInit(vd->GetInit(), t);
@@ -132,12 +140,7 @@ ir::GlobalVariable* CodeGenModule::CreateStaticLocal(
     }
   }
   if (!init) init = EmitNullConstant(t);
-
-  ir::GlobalVariable* gv = module_.CreateGlobal(
-      name, types_.Convert(t), init, ir::Linkage::kInternal,
-      t.GetCanonical().HasConst(), ast_.GetTypeAlign(t));
-  globals_.emplace(std::move(name), gv);
-  static_locals_.emplace(vd, gv);
+  gv->ReplaceInitializer(*init);
   return gv;
 }
 

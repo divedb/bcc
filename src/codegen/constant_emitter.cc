@@ -6,11 +6,12 @@
 // (which is integer-only and Sema-internal).
 //
 // Known v1 limits (reported as err_codegen_cannot_compile by the caller):
-// non-zero bit-field initializers and union members requiring relocations.
+// non-zero bit-field initializers.
 
 #include "constant_emitter.hh"
 
-#include <cstring>
+#include <algorithm>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -265,6 +266,7 @@ const ir::Constant* ConstantEmitter::FoldAddress(const Expr* e) {
   if (const auto* sl = e->As<StringLiteral>()) return cgm_.GetStringLiteral(sl);
   if (const auto* ref = e->As<DeclRefExpr>()) {
     if (const auto* vd = ref->GetDecl()->As<VarDecl>()) {
+      if (auto* local = cgm_.GetStaticLocal(vd)) return local;
       if (vd->HasStaticStorage()) return cgm_.GetOrCreateGlobal(vd);
     }
     if (const auto* fd = ref->GetDecl()->As<FunctionDecl>()) {
@@ -424,8 +426,18 @@ const ir::Constant* ConstantEmitter::EmitArray(const Expr* e,
     if (c != NullOf(ir_elem)) all_zero = false;
     elems[i] = c;
   }
-  const ir::Type* arr = ir_.GetArrayType(ir_elem, n);
-  if (all_zero) return ir_.GetAggregateZero(arr);
+  if (all_zero) return ir_.GetAggregateZero(ir_.GetArrayType(ir_elem, n));
+  const ir::Type* arr;
+  // A union can have a different active member in each array element.
+  // Keep homogeneous arrays, and lay out mixed elements consecutively.
+  const ir::Type* first = elems.front()->GetType();
+  if (std::all_of(elems.begin(), elems.end(), [first](const auto* c) {
+        return c->GetType() == first;
+      })) {
+    arr = ir_.GetArrayType(first, n);
+  } else {
+    arr = cgm_.GetTypes().GetInitStructType(type, elems);
+  }
   return ir_.GetAggregate(arr, std::move(elems));
 }
 
@@ -439,29 +451,32 @@ const ir::Constant* ConstantEmitter::EmitRecord(const InitListExpr* e,
   const auto& inits = e->GetInits();
 
   if (rd->IsUnion()) {
-    // Serialize the (single) initialized member into the byte blanket.
-    uint64_t size = info.type->GetSize();
-    std::string bytes(size, '\0');
     const FieldDecl* field = e->GetInitializedField();
     const Expr* init = inits.empty() ? nullptr : inits[0];
-    if (field && init) {
-      if (field->IsBitField()) {
-        std::optional<int64_t> v = FoldInt(init);
-        if (!v) return nullptr;
-        if (*v != 0) return nullptr;  // packed bit patterns: v1 limit
-      } else {
-        const ir::Constant* c = Emit(init, field->GetType());
-        if (!c) return nullptr;
-        if (!SerializeToBytes(c, cgm_.GetTypes().Convert(field->GetType()),
-                              bytes, 0)) {
-          return nullptr;
-        }
-      }
+    if (!field || !init) return ir_.GetAggregateZero(info.type);
+    if (field->IsBitField()) {
+      if (FoldInt(init) != 0) return nullptr;
+      return ir_.GetAggregateZero(info.type);
     }
-    bool all_zero = bytes.find_first_not_of('\0') == std::string::npos;
-    if (all_zero) return ir_.GetAggregateZero(info.type);
-    return ir_.GetAggregate(info.type,
-                            {ir_.GetString(std::move(bytes))});
+
+    // Keep the typed member so the linker can resolve symbolic addresses.
+    // Only the initializer changes shape. Accesses use the usual union type.
+    QualType member_type = field->GetType();
+    const auto* member = Emit(init, member_type);
+    if (!member) return nullptr;
+    if (member == NullOf(member->GetType())) {
+      return ir_.GetAggregateZero(info.type);
+    }
+
+    uint64_t size = info.type->GetSize();
+    uint64_t used = ast_.GetTypeSize(member_type);
+    if (used > size) return nullptr;
+    std::vector<const ir::Constant*> elems{member};
+    if (used < size) {
+      elems.push_back(NullOf(ir_.GetArrayType(ir_.GetInt8Type(), size - used)));
+    }
+    const auto* storage = cgm_.GetTypes().GetInitStructType(type, elems);
+    return ir_.GetAggregate(storage, std::move(elems));
   }
 
   const auto& ir_fields = info.type->GetFields();
@@ -469,6 +484,7 @@ const ir::Constant* ConstantEmitter::EmitRecord(const InitListExpr* e,
   for (size_t i = 0; i < ir_fields.size(); ++i) elems[i] = NullOf(ir_fields[i]);
 
   bool all_zero = true;
+  bool changed_type = false;
   for (size_t i = 0; i < inits.size() && i < fields.size(); ++i) {
     const Expr* init = inits[i];
     if (!init) continue;
@@ -484,77 +500,16 @@ const ir::Constant* ConstantEmitter::EmitRecord(const InitListExpr* e,
     const ir::Constant* c = Emit(init, field->GetType());
     if (!c) return nullptr;
     if (c != NullOf(ir_fields[idx->second])) all_zero = false;
+    if (c->GetType() != ir_fields[idx->second]) changed_type = true;
     elems[idx->second] = c;
   }
 
   if (all_zero) return ir_.GetAggregateZero(info.type);
-  return ir_.GetAggregate(info.type, std::move(elems));
-}
-
-bool ConstantEmitter::SerializeToBytes(const ir::Constant* c,
-                                       const ir::Type* t, std::string& out,
-                                       size_t offset) {
-  if (c->As<ir::ConstantAggregateZero>()) return true;  // already zero
-  if (const auto* ci = c->As<ir::ConstantInt>()) {
-    uint64_t v = ci->GetValue();
-    unsigned bytes = ci->GetType()->As<ir::IntegerType>()->GetBits() / 8;
-    for (unsigned b = 0; b < bytes && offset + b < out.size(); ++b) {
-      out[offset + b] = static_cast<char>((v >> (8 * b)) & 0xff);
-    }
-    return true;
-  }
-  if (const auto* cf = c->As<ir::ConstantFP>()) {
-    if (cf->GetType()->IsFloat()) {
-      float f = static_cast<float>(cf->GetValue());
-      uint32_t v;
-      std::memcpy(&v, &f, 4);
-      for (unsigned b = 0; b < 4 && offset + b < out.size(); ++b) {
-        out[offset + b] = static_cast<char>((v >> (8 * b)) & 0xff);
-      }
-    } else {
-      double d = cf->GetValue();
-      uint64_t v;
-      std::memcpy(&v, &d, 8);
-      for (unsigned b = 0; b < 8 && offset + b < out.size(); ++b) {
-        out[offset + b] = static_cast<char>((v >> (8 * b)) & 0xff);
-      }
-    }
-    return true;
-  }
-  if (c->As<ir::ConstantNullPtr>()) return true;  // zeros
-  if (const auto* cs = c->As<ir::ConstantString>()) {
-    const std::string& bytes = cs->GetBytes();
-    for (size_t b = 0; b < bytes.size() && offset + b < out.size(); ++b) {
-      out[offset + b] = bytes[b];
-    }
-    return true;
-  }
-  if (const auto* agg = c->As<ir::ConstantAggregate>()) {
-    if (const auto* at = t->As<ir::ArrayType>()) {
-      uint64_t elem_size = 0;
-      // Element sizes are derivable only for scalars/nested arrays we
-      // serialize; compute from the IR type.
-      const ir::Type* et = at->GetElementType();
-      if (const auto* it = et->As<ir::IntegerType>()) {
-        elem_size = it->GetBits() / 8;
-      } else if (et->IsFloat()) {
-        elem_size = 4;
-      } else if (et->IsDouble() || et->IsPointer()) {
-        elem_size = 8;
-      } else {
-        return false;
-      }
-      const auto& elems = agg->GetElements();
-      for (size_t i = 0; i < elems.size(); ++i) {
-        if (!SerializeToBytes(elems[i], et, out, offset + i * elem_size)) {
-          return false;
-        }
-      }
-      return true;
-    }
-    return false;  // nested structs in unions: v1 limit
-  }
-  return false;  // addresses need relocations, not bytes
+  // The explicit padding fields already preserve the original offsets.
+  const auto* storage = changed_type
+                            ? cgm_.GetTypes().GetInitStructType(type, elems)
+                            : info.type;
+  return ir_.GetAggregate(storage, std::move(elems));
 }
 
 }  // namespace bcc::codegen

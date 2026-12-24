@@ -1,9 +1,7 @@
 #pragma once
 
-#include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <string>
 
 #include "codegen_module.hh"
 
@@ -26,11 +24,6 @@ class ConstantEmitter {
   const ir::Constant* EmitStringForArray(const StringLiteral* s,
                                          QualType array_type);
   const ir::Constant* NullOf(const ir::Type* t);
-  /// Serializes an already-folded constant into little-endian bytes (for
-  /// union initializers); false if it contains a relocation (address).
-  bool SerializeToBytes(const ir::Constant* c, const ir::Type* t,
-                        std::string& out, size_t offset);
-
   /// Normalizes a raw value to \p t's width/signedness (as sign-extended
   /// int64 storage).
   int64_t Normalize(int64_t v, QualType t) {

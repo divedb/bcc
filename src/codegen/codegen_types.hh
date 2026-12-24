@@ -1,6 +1,7 @@
 #pragma once
 
 #include <map>
+#include <vector>
 
 #include "abi.hh"
 #include "bcc/ast/ast_context.hh"
@@ -39,6 +40,11 @@ class CodeGenTypes {
 
   const RecordInfo& GetRecordInfo(const RecordDecl* record);
 
+  /// Packed storage for a constant whose fields differ from the normal
+  /// object representation. Padding is explicit, as in RecordInfo.
+  const ir::StructType* GetInitStructType(
+      QualType type, const std::vector<const ir::Constant*>& elements);
+
  private:
   /// Classifies one C parameter / return value (targets/x86_64.cc).
   AbiArgInfo ArrangeArg(QualType t, bool is_return);
@@ -47,6 +53,8 @@ class CodeGenTypes {
   const ir::Type* GetCoerceReturnType(QualType aggregate,
                                       const std::vector<AbiPiece>& pieces);
 
+  using InitShape = std::pair<const Type*, std::vector<const ir::Type*>>;
+  std::map<InitShape, const ir::StructType*> init_types_;
   ASTContext& ast_;
   ir::IRContext& ir_;
   std::map<const Type*, const ir::Type*> cache_;  ///< canonical Type* keyed
