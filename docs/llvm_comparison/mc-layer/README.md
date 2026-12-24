@@ -17,7 +17,7 @@
 > | LLVM 参照 | `llvm/lib/CodeGen/CodeGenTargetMachineImpl.cpp`（装配点）、`llvm/include/llvm/CodeGen/AsmPrinter.h` + `llvm/lib/CodeGen/AsmPrinter/AsmPrinter.cpp`（AsmPrinter）、`llvm/lib/Target/X86/X86MCInstLower.cpp`（MI→`MCInst`）、`llvm/lib/MC/MCAsmStreamer.cpp` / `llvm/lib/MC/MCObjectStreamer.cpp`（双流）、`llvm/lib/MC/MCAssembler.cpp`（布局/relaxation）、`llvm/lib/Target/X86/MCTargetDesc/X86MCCodeEmitter.cpp`（编码）、`llvm/lib/Target/X86/MCTargetDesc/X86AsmBackend.cpp`（relax/fixup）、`llvm/lib/MC/ELFObjectWriter.cpp`（ELF 写出）、`llvm/lib/MC/MCParser/AsmParser.cpp` + `llvm/lib/Target/X86/AsmParser/X86AsmParser.cpp`（汇编器）、`llvm/tools/llvm-mc/llvm-mc.cpp`（工具） |
 > | 路线图映射 | M3 发射：复用 `as/` 层（`Encoder::EncodeMI` 桥接），机器发射直接产 `.o`（或产 `.s` 走 `bcc-as`）；M6 完善：fixup 边界、`.cfi` 标注、诊断对齐 |
 > | 依赖 | 前置阶段：B0 machine-ir（`MachineInstr` 数据模型）、B5 machine-optimization（发射前的最后一遍清理）；同层素材：`machine_codegen.md` §1.2/§5.5（旧英文素材，只读） |
-> | 被依赖 | 驱动器（`cc_dump -mbackend=native`，规划）；链接器（外部 `cc`）；全部 B0–B5 文档的"发射"出口 |
+> | 被依赖 | 驱动器（`bcc-cc1 -mbackend=native`，规划）；链接器（外部 `cc`）；全部 B0–B5 文档的"发射"出口 |
 > | 基线 | LLVM = `/home/gc/llvm-project`（24.0.0git，本地构建 `build/bin/clang-24`；下文引用的路径与行号均逐条在本地树核实）；bcc = `main` 分支（5962468 之后） |
 > | 测试基线 | gtest 643 用例全绿（其中 `tests/unittest/as/assembler_test.cc` 的金字节对 `llvm-mc -triple=x86_64-linux-gnu` 校验） |
 
@@ -122,7 +122,7 @@ bcc 规划路径（三段，复用已实现的 `as/`）：
 
 **后继**：
 
-- 驱动器接入：`cc_dump -mbackend=native`（M3，见 [../overview/implementation-roadmap.md](../overview/implementation-roadmap.md)）把
+- 驱动器接入：`bcc-cc1 -mbackend=native`（M3，见 [../overview/implementation-roadmap.md](../overview/implementation-roadmap.md)）把
   IR 优化器出口接上 B0–B5 管线与本阶段的发射层。
 - 链接：产出的 `.o` 交给外部 `cc` 链接，ABI 互操作是 M4 的验收项
   （`machine_codegen.md` §6 的差分与 ABI 测试策略）。

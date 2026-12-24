@@ -571,10 +571,10 @@ loop-unroll<…>)` 段与 O3 的 `loop-unroll<O3>`（实测管线文本）；bcc
 
 | 目的 | 命令 |
 |---|---|
-| 打印表达式与行程数 | `cc_dump -emit-ir -passes='function(mem2reg,loop(loop-rotate),print<scalar-evolution>)' x.c` |
-| 校验一致性 | `cc_dump -emit-ir -passes='function(mem2reg,verify<scalar-evolution>)' x.c` |
-| 观察消费者命中 | `cc_dump -emit-ir -O2 -pass-remarks-analysis='loop-unroll' x.c`（`CouldNotComputeTrip` 原因） |
-| 统计 | `cc_dump -emit-ir -O2 -stats x.c` 中 `scalar-evolution-Num…` |
+| 打印表达式与行程数 | `bcc-cc1 -emit-ir -passes='function(mem2reg,loop(loop-rotate),print<scalar-evolution>)' x.c` |
+| 校验一致性 | `bcc-cc1 -emit-ir -passes='function(mem2reg,verify<scalar-evolution>)' x.c` |
+| 观察消费者命中 | `bcc-cc1 -emit-ir -O2 -pass-remarks-analysis='loop-unroll' x.c`（`CouldNotComputeTrip` 原因） |
+| 统计 | `bcc-cc1 -emit-ir -O2 -stats x.c` 中 `scalar-evolution-Num…` |
 
 无 `-Xopt` 调节项；`print<scalar-evolution>` 是观测 pass，不进默认管线；分析仅随
 循环 pass 级别生效。
@@ -670,7 +670,7 @@ tests/regression/opt/scalar-evolution/gep-addrec.c|.check     # {@a,+,4}
 给守卫形式或 `CouldNotCompute`，`U:/S:` 范围段阶段 1 不输出）：
 
 ```sh
-$ cc_dump -emit-ir -passes='function(mem2reg,print<scalar-evolution>)' samples/loop_sum.c 2>&1 >/dev/null
+$ bcc-cc1 -emit-ir -passes='function(mem2reg,print<scalar-evolution>)' samples/loop_sum.c 2>&1 >/dev/null
 Classifying expressions for: @sum
   %i = phi i32 [ 0, %entry ], [ %inc, %while.body ]
   -->  {0,+,1}<%while.cond>		Exits: n

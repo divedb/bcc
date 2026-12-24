@@ -451,9 +451,9 @@ bcc 不需要"路线选择"开关（只有一条原生路线），需要的只�
 
 | 目的 | 命令（规划） | LLVM 对照 |
 |---|---|---|
-| 走原生选择 | `cc_dump -emit-obj -mbackend=native t.c` | `-global-isel` |
-| 段间观察 | `cc_dump -emit-obj -mbackend=native -mir-stage=generic-lower\|legalize\|address-form\|select t.c` | `-stop-after=ir-translator` 等 |
-| 回退旧路径 | `cc_dump -emit-obj -mbackend=llc t.c`（默认，直至 M3 验收翻转） | `-global-isel-abort=0` 的"失败回退"思想，但由人显式控制 |
+| 走原生选择 | `bcc-cc1 -emit-obj -mbackend=native t.c` | `-global-isel` |
+| 段间观察 | `bcc-cc1 -emit-obj -mbackend=native -mir-stage=generic-lower\|legalize\|address-form\|select t.c` | `-stop-after=ir-translator` 等 |
+| 回退旧路径 | `bcc-cc1 -emit-obj -mbackend=llc t.c`（默认，直至 M3 验收翻转） | `-global-isel-abort=0` 的"失败回退"思想，但由人显式控制 |
 | MI 验证 | `-verify-mir`（调试构建默认开） | `-verify-machineinstrs` |
 
 `-mbackend` 的切换语义在 [../machine-ir/machine-pass-pipeline.md](../machine-ir/machine-pass-pipeline.md) §6 统一约定。

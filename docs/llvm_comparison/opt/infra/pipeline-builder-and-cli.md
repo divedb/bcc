@@ -1,6 +1,6 @@
 # 管线构建与命令行（PassBuilder、文本管线语法、默认管线、选项注册与驱动集成）
 
-> 定义“用户怎样描述要跑哪些优化、按什么顺序、用什么参数”，以及 `cc_dump` 如何接入优化器。
+> 定义“用户怎样描述要跑哪些优化、按什么顺序、用什么参数”，以及 `bcc-cc1` 如何接入优化器。
 > 每个优化文档 §6 的 bcc 命令行都以本文档为准。
 >
 > | 项 | 内容 |
@@ -20,9 +20,9 @@
 
 | 入口 | LLVM | bcc |
 |---|---|---|
-| 优化级别 | `opt -O2`、`clang -O2`（`-O<0..3>`；`-Os/-Oz` 在驱动层转为属性，见 `optimizer-architecture.md` §2.3） | `cc_dump -emit-ir -O2`（另有 `-Os`/`-Oz`） |
-| 文本管线 | `opt -passes='function(mem2reg,simplifycfg)'`、`-p=` 别名 | `cc_dump -emit-ir -passes='function(mem2reg,simplifycfg)'`、`-p=` 别名 |
-| 单项调节 | `opt -inline-threshold=1000`、`clang -mllvm -inline-threshold=1000` | `cc_dump -emit-ir -O2 -Xopt -inline-threshold=1000` |
+| 优化级别 | `opt -O2`、`clang -O2`（`-O<0..3>`；`-Os/-Oz` 在驱动层转为属性，见 `optimizer-architecture.md` §2.3） | `bcc-cc1 -emit-ir -O2`（另有 `-Os`/`-Oz`） |
+| 文本管线 | `opt -passes='function(mem2reg,simplifycfg)'`、`-p=` 别名 | `bcc-cc1 -emit-ir -passes='function(mem2reg,simplifycfg)'`、`-p=` 别名 |
+| 单项调节 | `opt -inline-threshold=1000`、`clang -mllvm -inline-threshold=1000` | `bcc-cc1 -emit-ir -O2 -Xopt -inline-threshold=1000` |
 
 规则：给出 `-passes`/`-p` 时它**覆盖** `-O` 级别；两者都没有时等价于 `-O0`（不进入优化器）。
 
@@ -83,14 +83,14 @@ NAME     := 注册名 [ '<' param (';' param)* '>' ]
 
 ### 3.1 现状
 
-- `bin/cc_dump.cc:38-51`：`-ast-dump`、`-emit-ir`、`-fsyntax-only`、`-I<dir>` 的字符串比较；
+- `tools/bcc_cc1.cc:38-51`：`-ast-dump`、`-emit-ir`、`-fsyntax-only`、`-I<dir>` 的字符串比较；
   其余参数当输入文件。
 - 没有选项解析库，没有 pass 注册表。
 
 ### 3.2 设计
 
 ```
-cc_dump 参数
+bcc-cc1 参数
    ├─ 驱动选项（-O、-passes、-print-*、-time-passes、-stats、-pass-remarks*、-verify-each、-disable-<pass>）
    │     → opt::DriverOptions（bin/opt_driver.hh）
    └─ -Xopt <name>=<value>
@@ -342,7 +342,7 @@ static opt::cl::UnsignedOpt UnrollThreshold(
 ```cpp
 namespace bcc::opt {
 
-/// cc_dump 命令行中与优化器相关的部分（观测类选项见 observability.md）。
+/// bcc-cc1 命令行中与优化器相关的部分（观测类选项见 observability.md）。
 struct DriverOptions {
   OptimizationLevel level = OptimizationLevel::kO0;
   std::string passes;                 ///< -passes/-p；非空则覆盖 level
@@ -368,7 +368,7 @@ int RunOptimizer(ir::Module& module, const DriverOptions& opts, std::ostream& er
 
 - `PassRegistry` 由 `PassBuilder` 持有（每个 builder 一份，测试中可注册假的 pass）。
 - `cl::` 选项是进程级单例表；`ResetAll()` 仅测试使用。
-- `DriverOptions` 由 `cc_dump` 的 `main` 持有；`RunOptimizer` 内部构造 `ModuleAnalysisManager`、
+- `DriverOptions` 由 `bcc-cc1` 的 `main` 持有；`RunOptimizer` 内部构造 `ModuleAnalysisManager`、
   `PassBuilder`、`ModulePassManager`，全部为栈对象，函数返回即释放。
 
 ### 4.5 使用示例
@@ -398,8 +398,8 @@ printer.Print(module);
 | `src/opt/pipeline.cc` | 新增 | `BuildXxxPipeline` 系列默认管线 |
 | `src/opt/pass_registry.cc` | 新增 | `RegisterAllPasses`：每个已实现 pass 一行；**每个优化文档的 §5 都要在此追加一行** |
 | `src/opt/cl.cc` | 新增 | 选项表与解析 |
-| `bin/cc_dump.cc` | 修改：调用 `ParseDriverOptions`、在 `-emit-ir` 打印前调用 `RunOptimizer`（`bin/cc_dump.cc:87-95`） | 驱动集成 |
-| `CMakeLists.txt` | 修改：`cc_dump` 链接 `bcc_opt`（:27-29）并加入 `opt_driver.cc` | 构建 |
+| `tools/bcc_cc1.cc` | 修改：调用 `ParseDriverOptions`、在 `-emit-ir` 打印前调用 `RunOptimizer`（`tools/bcc_cc1.cc:87-95`） | 驱动集成 |
+| `CMakeLists.txt` | 修改：`bcc-cc1` 链接 `bcc_opt`（:27-29）并加入 `opt_driver.cc` | 构建 |
 | `src/CMakeLists.txt` | 修改：`bcc_opt` 加入上述 `.cc` | 构建 |
 | `tests/unittest/opt/pass_builder_test.cc`、`cl_test.cc`、`pipeline_test.cc` | 新增 | §7 |
 
@@ -427,12 +427,12 @@ printer.Print(module);
 
 | 目的 | LLVM 23.1.8 | bcc |
 |---|---|---|
-| 看管线 | `opt -O2 -print-pipeline-passes -disable-output x.ll` | `cc_dump -emit-ir -O2 -print-pipeline-passes x.c` |
-| 自定义管线 | `opt -passes='function(mem2reg,simplifycfg)' -S x.ll` | `cc_dump -emit-ir -passes='function(mem2reg,simplifycfg)' x.c` |
-| 调阈值 | `opt -inline-threshold=1000 -O2 -S x.ll`；`clang -O2 -mllvm -inline-threshold=1000` | `cc_dump -emit-ir -O2 -Xopt -inline-threshold=1000 x.c` |
-| 关某个 pass | `opt -passes='default<O2>' -mllvm?`（LLVM 无通用开关；用 `opt -passes=` 重写或 pass 自己的 `-enable-xxx`） | `cc_dump -emit-ir -O2 -disable-jump-threading x.c` |
-| 关循环展开 | `clang -fno-unroll-loops` | `cc_dump -emit-ir -O2 -Xopt -loop-unroll-enable=false`（或 `-disable-loop-unroll`） |
-| 关内联 | `clang -fno-inline-functions` | `cc_dump -emit-ir -O2 -disable-inline` |
+| 看管线 | `opt -O2 -print-pipeline-passes -disable-output x.ll` | `bcc-cc1 -emit-ir -O2 -print-pipeline-passes x.c` |
+| 自定义管线 | `opt -passes='function(mem2reg,simplifycfg)' -S x.ll` | `bcc-cc1 -emit-ir -passes='function(mem2reg,simplifycfg)' x.c` |
+| 调阈值 | `opt -inline-threshold=1000 -O2 -S x.ll`；`clang -O2 -mllvm -inline-threshold=1000` | `bcc-cc1 -emit-ir -O2 -Xopt -inline-threshold=1000 x.c` |
+| 关某个 pass | `opt -passes='default<O2>' -mllvm?`（LLVM 无通用开关；用 `opt -passes=` 重写或 pass 自己的 `-enable-xxx`） | `bcc-cc1 -emit-ir -O2 -disable-jump-threading x.c` |
+| 关循环展开 | `clang -fno-unroll-loops` | `bcc-cc1 -emit-ir -O2 -Xopt -loop-unroll-enable=false`（或 `-disable-loop-unroll`） |
+| 关内联 | `clang -fno-inline-functions` | `bcc-cc1 -emit-ir -O2 -disable-inline` |
 
 ### 6.3 与优化级别的关系（通用规则）
 
@@ -489,7 +489,7 @@ printer.Print(module);
 | B2 文本解析（`ParsePipelineText`、自动包裹、层级校验） | `pass-manager.md` T3 | `pass_builder.cc` | §7 前 7 个用例 |
 | B3 注册表与 `RegisterAllPasses`（先注册 `verify`、`print` 两个保留 pass） | B2 | `pass_registry.cc` | 别名/剔除用例 |
 | B4 `BuildXxxPipeline` 默认管线（只含已实现 pass） | B3 | `pipeline.cc` | 快照测试存在并稳定 |
-| B5 `bin/opt_driver` + `cc_dump` 集成 | B4, `observability.md` | 驱动 | `cc_dump -emit-ir -O1 x.c` 端到端可运行 |
+| B5 `bin/opt_driver` + `bcc-cc1` 集成 | B4, `observability.md` | 驱动 | `bcc-cc1 -emit-ir -O1 x.c` 端到端可运行 |
 | B6 修复 `enable_testing()` 位置并接入 `bcc_opt_test` | — | 根 `CMakeLists.txt` | `ctest --test-dir build` 发现新测试 |
 
 完成定义：§7 用例通过；`-print-pipeline-passes` 的输出能被 `BuildPipeline` 原样读回并得到

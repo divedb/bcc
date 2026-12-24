@@ -419,7 +419,7 @@ silently mis-lowered.
 
 ## 4. Driver & testing
 
-- `cc_dump` gains `-emit-ir`: after a clean parse, runs
+- `bcc-cc1` gains `-emit-ir`: after a clean parse, runs
   `CodeGenModule::EmitTranslationUnit()` and prints the module to stdout.
 - Unit tests `tests/unittest/frontend/codegen_test.cc`: a `CodeGenTest`
   fixture (extends the existing `FrontendTest` pipeline) that lowers a

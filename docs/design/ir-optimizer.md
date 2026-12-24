@@ -130,7 +130,7 @@ remark 走 `RemarkSink`。
 |---|---|---|
 | `bcc_opt` | `src/opt/**` 全部;`target_link_libraries(bcc_opt PUBLIC bcc_ir)` | Wave 1 |
 | `bcc_opt_test` | `tests/unittest/opt/**`,`gtest_discover_tests` **一次** | Wave 1 |
-| `cc_dump` | 追加链接 `bcc_opt` | Wave 3(`-O` 旗标生效时) |
+| `bcc-cc1` | 追加链接 `bcc_opt` | Wave 3(`-O` 旗标生效时) |
 | **前置修复** | `enable_testing()` 提升到根 `CMakeLists.txt`(架构总览 §3.3:现状根目录无 CTestTestfile,CI 的 `ctest --test-dir build` 实测 0 测试) | Wave 1 第一项 |
 
 ---
@@ -185,7 +185,7 @@ early-cse] ×2 → sccp → […] → dce` 管线在语料上:零非聚合入口
 
 | 步骤 | 文件 | 内容 |
 |---|---|---|
-| `-O0/-O1` + 文本管线 | `bin/cc_dump.cc`、`include/bcc/opt/pass_builder.hh`、`src/opt/pipeline.cc` | `-passes='function(mem2reg,verify)'` 语法;O1 形状(架构总览 §6.2);`-verify-each`/`-disable-verify`/`-print-*` |
+| `-O0/-O1` + 文本管线 | `tools/bcc_cc1.cc`、`include/bcc/opt/pass_builder.hh`、`src/opt/pipeline.cc` | `-passes='function(mem2reg,verify)'` 语法;O1 形状(架构总览 §6.2);`-verify-each`/`-disable-verify`/`-print-*` |
 | `-stats` | `include/bcc/opt/statistic.hh` + 接线 | 管线前后各采一次;IRStats 计数器 |
 | 差分 harness | `tests/differential/opt_diff_test.sh` + 20 个语料 | -O0/-O1 双跑比对(§0.1 预言机制度化);手动命令,不进 ctest |
 

@@ -85,7 +85,7 @@ codegen 对位域的访问就是"`load` 整个存储单元 + `shl`/`ashr` + `and
 
 ### 1.3 优化前后 IR 对比
 
-**(a) 优化前：真实 bcc `-O0` 输出**（`cc_dump -emit-ir /tmp/optdoc/samples/mask.c`，
+**(a) 优化前：真实 bcc `-O0` 输出**（`bcc-cc1 -emit-ir /tmp/optdoc/samples/mask.c`，
 源码 `int f(int a, signed char c) { int t = a | 16; int m = t & 1; int w = c; int q = w & 255; return m + q; }`）：
 
 ```llvm
@@ -636,12 +636,12 @@ clang 没有单独控制 bdce 的选项；`-O1` 及以上生效。
 
 | 目的 | 命令 |
 |---|---|
-| 单独运行 | `cc_dump -emit-ir -passes='function(mem2reg,bdce)' t.c` |
-| 与位级分析联动 | `cc_dump -emit-ir -passes='function(mem2reg,print<demanded-bits>,bdce)' t.c` |
-| 默认管线 | `cc_dump -emit-ir -O1 t.c`（O1+ 自动包含） |
-| 禁用 | `cc_dump -emit-ir -O1 -disable-bdce t.c` |
-| 查看统计 | `cc_dump -emit-ir -O1 -stats t.c 2>&1 >/dev/null \| grep bdce` |
-| 未触发原因 | `cc_dump -emit-ir -passes='function(mem2reg,bdce)' -pass-remarks-analysis=bdce t.c` |
+| 单独运行 | `bcc-cc1 -emit-ir -passes='function(mem2reg,bdce)' t.c` |
+| 与位级分析联动 | `bcc-cc1 -emit-ir -passes='function(mem2reg,print<demanded-bits>,bdce)' t.c` |
+| 默认管线 | `bcc-cc1 -emit-ir -O1 t.c`（O1+ 自动包含） |
+| 禁用 | `bcc-cc1 -emit-ir -O1 -disable-bdce t.c` |
+| 查看统计 | `bcc-cc1 -emit-ir -O1 -stats t.c 2>&1 >/dev/null \| grep bdce` |
+| 未触发原因 | `bcc-cc1 -emit-ir -passes='function(mem2reg,bdce)' -pass-remarks-analysis=bdce t.c` |
 
 调节选项：无阈值类参数（判定是精确的）；唯一开关 `-disable-bdce`。
 归属：**独立 pass**（可单独 `-passes=bdce` 运行；对 alloca 形态是安全 no-op）。
@@ -775,14 +775,14 @@ CHECK: and i32 %a, 1
 **命令与预期输出**（目标形态，格式即验收标准）：
 
 ```sh
-$ cc_dump -emit-ir -passes='function(mem2reg,bdce)' -stats /tmp/optdoc/samples/mask.c 2>&1 >/dev/null | grep -E 'bdce|InstrDelta'
+$ bcc-cc1 -emit-ir -passes='function(mem2reg,bdce)' -stats /tmp/optdoc/samples/mask.c 2>&1 >/dev/null | grep -E 'bdce|InstrDelta'
 bdce-NumRemoved       1   Number of instructions removed (bit-dead)
 bdce-NumSimplified    1   Number of instructions trivialized (dead bits)
 bdce-NumSExt2ZExt     1   Number of sign extensions converted to zero extension
 bdce-NumUseDead       0   Number of operand uses rewritten to zero
 bdce      InstrDelta   -1   (before 12, after 11)
 
-$ cc_dump -emit-ir -passes='function(mem2reg,bdce)' -pass-remarks=bdce /tmp/optdoc/samples/mask.c 2>&1 >/dev/null
+$ bcc-cc1 -emit-ir -passes='function(mem2reg,bdce)' -pass-remarks=bdce /tmp/optdoc/samples/mask.c 2>&1 >/dev/null
 remark: bdce: function 'f': or with mask 16 trivialized (only bit 0 demanded)
 remark: bdce: function 'f': sext i8→i32 downgraded to zext (bits 8-31 dead)
 ```
@@ -790,8 +790,8 @@ remark: bdce: function 'f': sext i8→i32 downgraded to zext (bits 8-31 dead)
 **查看改了哪些指令**：
 
 ```sh
-cc_dump -emit-ir -passes='function(mem2reg,bdce)' -print-before=bdce -print-after=bdce /tmp/optdoc/samples/mask.c 2>dump.txt >/dev/null
-cc_dump -emit-ir -O1 -print-changed=diff /tmp/optdoc/samples/mask.c 2>&1 >/dev/null | less
+bcc-cc1 -emit-ir -passes='function(mem2reg,bdce)' -print-before=bdce -print-after=bdce /tmp/optdoc/samples/mask.c 2>dump.txt >/dev/null
+bcc-cc1 -emit-ir -O1 -print-changed=diff /tmp/optdoc/samples/mask.c 2>&1 >/dev/null | less
 ```
 
 对照物：LLVM 侧 `opt -passes='function(mem2reg,bdce)' -print-changed -disable-output`。

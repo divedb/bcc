@@ -64,7 +64,7 @@
 样例 `/tmp/optdoc/samples/cast_rtrip.c`：`zext(trunc)` 链、窄类型运算、`ptrtoint`/`inttoptr`
 往返。
 
-**(a) 优化前：真实 bcc `-O0` 输出**（`/tmp/bcc-build/bin/cc_dump -emit-ir`，`zext_trunc` 与
+**(a) 优化前：真实 bcc `-O0` 输出**（`/tmp/bcc-build/bin/bcc-cc1 -emit-ir`，`zext_trunc` 与
 `roundtrip` 完整；`trunc_sext` 为节选，指令未改写）：
 
 ```llvm
@@ -586,11 +586,11 @@ clang 没有单独控制 cast 合并的选项；随 `-O1` 及以上生效。
 
 | 目的 | 命令 |
 |---|---|
-| 随宿主运行 | `cc_dump -emit-ir -passes='function(mem2reg,instcombine)' t.c` |
-| 默认管线 | `cc_dump -emit-ir -O1 t.c`（`default<O1>` 含 8 个 `instcombine` 槽位，目标形态见架构总览 §6.2） |
-| 整体禁用 | `cc_dump -emit-ir -O1 -disable-instcombine t.c` |
-| 只关 cast 子策略 | `cc_dump -emit-ir -O1 -Xopt -instcombine-casts=false t.c`（新增调节项，默认 true） |
-| 查看统计 | `cc_dump -emit-ir -O1 -stats t.c 2>&1 >/dev/null \| grep instcombine-casts` |
+| 随宿主运行 | `bcc-cc1 -emit-ir -passes='function(mem2reg,instcombine)' t.c` |
+| 默认管线 | `bcc-cc1 -emit-ir -O1 t.c`（`default<O1>` 含 8 个 `instcombine` 槽位，目标形态见架构总览 §6.2） |
+| 整体禁用 | `bcc-cc1 -emit-ir -O1 -disable-instcombine t.c` |
+| 只关 cast 子策略 | `bcc-cc1 -emit-ir -O1 -Xopt -instcombine-casts=false t.c`（新增调节项，默认 true） |
+| 查看统计 | `bcc-cc1 -emit-ir -O1 -stats t.c 2>&1 >/dev/null \| grep instcombine-casts` |
 
 ---
 
@@ -723,13 +723,13 @@ remark-analysis: instcombine: function 'f': cast 'conv1' kept: i64↔double roun
 **命令与预期输出**：
 
 ```sh
-$ cc_dump -emit-ir -O1 -stats samples/cast_rtrip.c 2>&1 >/dev/null | grep instcombine
+$ bcc-cc1 -emit-ir -O1 -stats samples/cast_rtrip.c 2>&1 >/dev/null | grep instcombine
 instcombine-casts-NumCastPairsEliminated   1   (roundtrip)
 instcombine-casts-NumCastsReplacedByAnd    1   (zext_trunc)
 instcombine-casts-NumCastExprNarrowed      1   (trunc_sext)
 
-$ cc_dump -emit-ir -O1 -print-changed=diff samples/cast_rtrip.c 2>&1 >/dev/null | less
-$ cc_dump -emit-ir -passes='function(mem2reg,instcombine)' \
+$ bcc-cc1 -emit-ir -O1 -print-changed=diff samples/cast_rtrip.c 2>&1 >/dev/null | less
+$ bcc-cc1 -emit-ir -passes='function(mem2reg,instcombine)' \
     -print-after=instcombine samples/cast_rtrip.c 2>dump.txt >/dev/null
 ```
 

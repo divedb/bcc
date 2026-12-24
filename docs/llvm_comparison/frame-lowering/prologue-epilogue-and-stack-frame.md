@@ -321,7 +321,7 @@ bcc 的取舍见 §3.2：`StackSlotColoring` 首期不做（`register_allocator.
 ### 3.1 现状
 
 - **bcc 没有帧建立**。`src/codegen/` 只把 AST 降到 `bcc::ir::Module`，
-  `bin/cc_dump.cc -emit-ir`（`bin/cc_dump.cc:42–43, :87`）打印 LLVM 语法 `.ll`；
+  `tools/bcc_cc1.cc -emit-ir`（`tools/bcc_cc1.cc:42–43, :87`）打印 LLVM 语法 `.ll`；
   序言/尾声、帧布局、调用约定全部由外部 `llc` 完成（`machine_codegen.md` §2）。
   入口形态是 clang 式的：`src/codegen/codegen_function.cc:25–35` 为每个参数创建
   `%x.addr` alloca 并 `store`，返回值走 `retval` alloca + 共享 `return` 块——IR 里

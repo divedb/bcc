@@ -522,7 +522,7 @@ TEST(UseList, ReplaceAllUsesWithBlockRedirectsPhiIncoming) {
 
 ### 7.3 回归与差分
 
-- 现有 636 个单元测试必须全绿；`cc_dump -emit-ir` 在 `tests/unittest/frontend/codegen_test.cc`
+- 现有 636 个单元测试必须全绿；`bcc-cc1 -emit-ir` 在 `tests/unittest/frontend/codegen_test.cc`
   全部样例与 `input/sqlite` 可编译子集上的输出**字节级不变**（本层不改语义，也不做折叠）。
 - Debug 构建下运行全部测试，保证断言路径被覆盖；CI 增加 ASan/UBSan 配置（见
   `testing-and-verification.md` §5）。
@@ -531,7 +531,7 @@ TEST(UseList, ReplaceAllUsesWithBlockRedirectsPhiIncoming) {
 
 | 指标 | 方法 | 目标 |
 |---|---|---|
-| `-O0` 编译耗时 | `time cc_dump -emit-ir input/sqlite/sqlite3.c`（待前端支持，先用现有最大单文件） | 增幅 < 3% |
+| `-O0` 编译耗时 | `time bcc-cc1 -emit-ir input/sqlite/sqlite3.c`（待前端支持，先用现有最大单文件） | 增幅 < 3% |
 | 内存 | `/usr/bin/time -v` MaxRSS | 增幅 < 25%（每操作数 +3 指针） |
 | 打印输出 | 上述字节级 diff | 无差异 |
 

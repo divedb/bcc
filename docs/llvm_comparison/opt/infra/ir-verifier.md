@@ -25,7 +25,7 @@ Verifier 只做**读取**：输入 `ir::Module`，输出"哪里不合法"的消�
 
 | 问题 | 消费者 | 时机 |
 |---|---|---|
-| codegen 产出的 IR 合法吗？ | `cc_dump` 驱动、`OptTest::Lower`（`testing-and-verification.md` §4.1） | 优化前 |
+| codegen 产出的 IR 合法吗？ | `bcc-cc1` 驱动、`OptTest::Lower`（`testing-and-verification.md` §4.1） | 优化前 |
 | 某个 pass 是否破坏了 IR 合法性？ | `-verify-each`（`observability.md` §6.1） | 每个 pass 之后 |
 | 手写 `IRBuilder` 搭的测试 IR 合法吗？ | `tests/unittest/ir/` 的正例/负例 | 测试内 |
 | 我改写 IR 的代码有没有漏掉 RAUW/phi 维护？ | pass 作者本地 Debug 构建 | 开发期 |
@@ -46,7 +46,7 @@ bcc 自身的校验必须能在**任何**调用点独立运行（包括未来 `b
    bcc 采用同一结构：`ir::DominatorTree` 放在 `bcc_ir`（分层结论见 §3.2 与
    `cfg-and-dominator-analysis.md` §3.1），`VerifyFunction` 在校验开始时对可达块构建一次。
 3. **只报告，不修复**：发现问题的输出是消息字符串（含 `函数: 块:` 前缀，可定位到具体
-   指令），调用方决定失败语义（`cc_dump` 退出非 0；测试断言消息内容）。
+   指令），调用方决定失败语义（`bcc-cc1` 退出非 0；测试断言消息内容）。
 4. **为什么返回字符串而不是诊断**：`bcc_ir` 不依赖 `bcc_basic`（`optimizer-architecture.md`
    §4.1），`DiagnosticsEngine` 属于 `bcc_basic`（`include/bcc/basic/diagnostic.hh:198` 只接受
    `diag_kinds.def` 中登记的 ID），且 IR 没有源码位置（F18）——消息格式是
@@ -174,7 +174,7 @@ datalayout、float 类别约束——全部依赖 bcc 不存在的 IR 能力（F
 | 方面 | LLVM | bcc | 理由 |
 |---|---|---|---|
 | 层次 | `Verifier.cpp` 在 LLVM Core；支配树（`llvm/lib/IR/Dominators.cpp`）也在 Core | `VerifyModule/VerifyFunction` 与 `ir::DominatorTree` 都在 `bcc_ir`；`verify` pass 在 `bcc_opt` | 见下方的分层决定 |
-| 消息通道 | `raw_ostream*` + `report_fatal_error`（`:1470-1475` 直接中止进程） | 返回 `std::vector<std::string>`；`-verify-each` 失败 → 驱动打印全部消息并**返回非 0** | `bcc_ir` 不依赖 `bcc_basic`（架构总览 §4.1）；`cc_dump` 是编译驱动，中止会丢掉其余诊断 |
+| 消息通道 | `raw_ostream*` + `report_fatal_error`（`:1470-1475` 直接中止进程） | 返回 `std::vector<std::string>`；`-verify-each` 失败 → 驱动打印全部消息并**返回非 0** | `bcc_ir` 不依赖 `bcc_basic`（架构总览 §4.1）；`bcc-cc1` 是编译驱动，中止会丢掉其余诊断 |
 | call 签名 | 只查 call 自带 FunctionType（opaque pointer 语法产物）+ intrinsic | **V7 直接校验** `callee->GetFunctionType() == call->GetFunctionType()`（类型在 `IRContext` 唯一化，`include/bcc/ir/ir_context.hh:46-48`，指针相等即可） | bcc 无解析器兜底（F24），签名不匹配只能由校验器抓 |
 | 不可达块 | 文本打印警告；分析普遍忽略 | 明确**合法**（R4），只校验可达图上的支配关系 | F11 是 codegen 的正常输出 |
 | `alloca` 位置 | 无此检查 | 警告级（`VerifyOptions::warn_alloca_position`，默认关） | bcc codegen 契约（`ir_builder.hh:29-46`），不是 IR 语义 |
@@ -340,7 +340,7 @@ namespace bcc::opt {
 
 /// Aggregates verifier messages across a pipeline run. Owned by the driver
 /// (RunOptimizer); the pass and the -verify-each instrumentation report into
-/// it. HasErrors() decides cc_dump's exit code.
+/// it. HasErrors() decides bcc-cc1's exit code.
 class VerifyReport {
  public:
   void Report(std::string message);
@@ -480,10 +480,10 @@ opt -verify-dom-info -O2 -disable-output x.ll
 
 | 目的 | 命令 |
 |---|---|
-| 全程校验（CI 默认） | `cc_dump -emit-ir -O2 -verify-each t.c`（失败 → stderr 打印全部消息，退出非 0） |
-| 只看最终结果 | `cc_dump -emit-ir -O2 t.c`（管线末尾自动 `verify`） |
-| 手动跑管线 | `cc_dump -emit-ir -passes='function(mem2reg,verify)' t.c` |
-| 关闭末尾校验 | `cc_dump -emit-ir -O2 -disable-verify t.c`（调试用；同时抑制 `-verify-each`） |
+| 全程校验（CI 默认） | `bcc-cc1 -emit-ir -O2 -verify-each t.c`（失败 → stderr 打印全部消息，退出非 0） |
+| 只看最终结果 | `bcc-cc1 -emit-ir -O2 t.c`（管线末尾自动 `verify`） |
+| 手动跑管线 | `bcc-cc1 -emit-ir -passes='function(mem2reg,verify)' t.c` |
+| 关闭末尾校验 | `bcc-cc1 -emit-ir -O2 -disable-verify t.c`（调试用；同时抑制 `-verify-each`） |
 | 输出定位 | 消息一律到 stderr，stdout 仍是 IR（`observability.md` §6.1） |
 
 本策略属于**基础设施 + 独立 pass**：`verify` 可在文本管线的任意位置显式出现
@@ -616,10 +616,10 @@ tests/regression/opt/verify/                  # 可选：*.c + *.check 固化常
   `-print-before=<pass>`（`observability.md` §6.1）即可定位"哪个 pass 之后出现"：
 
   ```sh
-  $ cc_dump -emit-ir -verify-each -passes='function(mem2reg,simplifycfg)' bad.c
+  $ bcc-cc1 -emit-ir -verify-each -passes='function(mem2reg,simplifycfg)' bad.c
   f: while.cond: phi node has no incoming value for predecessor %entry
   ;（-verify-each 的输出出现在肇事 pass 之后；配合 -print-after-all 得到 IR 快照）
-  $ cc_dump -emit-ir -O1 -stats t.c 2>&1 >/dev/null | grep verify
+  $ bcc-cc1 -emit-ir -O1 -stats t.c 2>&1 >/dev/null | grep verify
   verify-NumFunctionsVerified  14
   verify-NumMessages            0
   ```
@@ -641,7 +641,7 @@ tests/regression/opt/verify/                  # 可选：*.c + *.check 固化常
 | M3 `ir::DominatorTree` 接入（V11/V12） | `cfg-and-dominator-analysis.md` M1–M2 | `CheckPhi`/`CheckDominance` | T11–T17、T22 通过 |
 | M4 V14 Use 链校验（Debug） | `ir-mutation-foundation.md` M1–M3 | `debug_check_use_lists` | 人为绕过 `Use::Set` 的假 pass 触发消息 |
 | M5 `VerifierPass` + 注册 + 默认管线收尾 | M1, `pipeline-builder-and-cli.md` B3/B4 | `verify_pass.*`、`pass_registry.cc`、`pipeline.cc` | `-passes='function(simplifycfg,verify)'` 可用；`-disable-verify` 生效 |
-| M6 `-verify-each` 驱动接线 | M5, `observability.md` O3 | `instrumentation.cc` 分支 | T24 通过；`cc_dump` 退出码非 0；E7（`-disable-verify` 优先）用例通过 |
+| M6 `-verify-each` 驱动接线 | M5, `observability.md` O3 | `instrumentation.cc` 分支 | T24 通过；`bcc-cc1` 退出码非 0；E7（`-disable-verify` 优先）用例通过 |
 | M7 接入 ctest + `OptTest` 前后校验 | M5, `testing-and-verification.md` V1/V2 | 测试 target | `ctest --test-dir build -R verifier` 全绿 |
 
 **完成定义**：

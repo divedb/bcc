@@ -706,7 +706,7 @@ TEST(Ra3, DepthGuardForcesSpill) {                // T8：互逐对
 | `cross_call_csr` | RA-3 | 跨 call 区间落 CSR 的次数 | bcc 特有（R4 观测） |
 | `copies_deleted` | 重写器 | 恒等 COPY 删除数 | `regallocfast-NumCoalesced` 对位 |
 
-输出格式对齐现有 `cc_dump -stats` 风格：`键名  数值  (说明)`。
+输出格式对齐现有 `bcc-cc1 -stats` 风格：`键名  数值  (说明)`。
 
 ### 8.2 决策 trace（`--ra-trace`）
 

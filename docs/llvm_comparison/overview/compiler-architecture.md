@@ -197,7 +197,7 @@ New Pass Manager（文档：`llvm/docs/NewPassManager.md`；实现：
 bcc 当前的形态是：前端 + IR 打印器 + 独立汇编器。
 
 ```
-cc_dump (bin/cc_dump.cc)
+bcc-cc1 (tools/bcc_cc1.cc)
   FileManager/SourceManager → Preprocessor (lib bcc_pp)
     → Parser + Sema (lib bcc_parse/bcc_sema) → AST (lib bcc_ast)
     → CodeGenModule::EmitTranslationUnit (src/codegen/codegen_module.cc:9)

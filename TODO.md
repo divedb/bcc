@@ -35,11 +35,11 @@
 > **复现环境**:阿里云 ECS `ecs-user@47.114.108.14`(Ubuntu 26.04 x86-64,
 > gcc 15.2,`cmake -S . -B build -DCMAKE_BUILD_TYPE=Release &&
 > cmake --build build -j2`,clang 21.1.8)。三例均在 bcc 进程内 SIGSEGV
-> (退出码 139),与差分对照的 clang 无关——`pp_dump` 单独跑同一输入即可
+> (退出码 139),与差分对照的 clang 无关——`bcc-cpp` 单独跑同一输入即可
 > 复现,不经过 runner、不调用 clang。
 > **如何测出**:跑 pp/lexer 回归套件时进程中途段错误且无 gtest 最终摘要;
-> 用 `--gtest_filter` 单跑定位到具体用例号;再用 `pp_dump` 直接跑该输入
-> 确认崩溃在 bcc 自身;最后对两套件目录全部 `.c` 逐个 `pp_dump` 普查,
+> 用 `--gtest_filter` 单跑定位到具体用例号;再用 `bcc-cpp` 直接跑该输入
+> 确认崩溃在 bcc 自身;最后对两套件目录全部 `.c` 逐个 `bcc-cpp` 普查,
 > 退出码 ≥130 的输入全量只有下列三例(普查即下文 C1–C3,无其他)。
 > 注:2026-12-19 备忘(本地 32 核/clang-24 机器)回归 993 项能跑完,
 > 未记录崩溃——三例可能是 UB 在不同工具链/优化级别下的显性化,
@@ -54,7 +54,7 @@
   单跑同样 139。
 - **最小复现**:
   ```sh
-  ./build/bin/pp_dump -P -I tests/regression/preprocessor/clang_c \
+  ./build/bin/bcc-cpp -P -I tests/regression/preprocessor/clang_c \
     tests/regression/preprocessor/clang_c/pragma_poison.c   # exit 139
   ```
 - **输入特征**:直接 `#pragma GCC poison rindex` 与经 `_Pragma`
@@ -69,7 +69,7 @@
   套件中止,无摘要。
 - **最小复现**:
   ```sh
-  ./build/bin/pp_dump -P tests/regression/lexer/clang_c/pragma-mark.c  # exit 139
+  ./build/bin/bcc-cpp -P tests/regression/lexer/clang_c/pragma-mark.c  # exit 139
   ```
 - **输入特征**:`#pragma mark Mike's world` 与 `_Pragma("mark foo ' bar")`
   ——pragma 文本含未配对的单引号。
@@ -81,7 +81,7 @@
   `pragma-message2.c` 不崩(普查已覆盖)。
 - **最小复现**:
   ```sh
-  ./build/bin/pp_dump -P tests/regression/lexer/clang_c/pragma-message.c  # exit 139
+  ./build/bin/bcc-cpp -P tests/regression/lexer/clang_c/pragma-message.c  # exit 139
   ```
 
 ---
@@ -358,7 +358,7 @@ definition 已由两遍 emit 解决,`common` 非必需 → 低优先级。
 - **远端基线结果**:单测 662 全绿(basic 19/lex 89/pp 358/as 17/
   ir 26/frontend 153)+ ABI 差分 9/9;pp 回归 268 跑(除 C1)253 过
   15 败(macro_paste_*/macro_rescan/ucn-*/stdint 等,待区分 clang 21
-  与作者 clang 24 的版本偏差);lexer 回归被 C2/C3 阻断;`cc_dump
+  与作者 clang 24 的版本偏差);lexer 回归被 C2/C3 阻断;`bcc-cc1
   -emit-ir` 正常(ABI §1 布局 `{i8, [7 x i8], i64}` 实证)。
 - **sqlite3.c 基线**(需 `-I/usr/include -I/usr/include/x86_64-linux-gnu`):
   推进至 23099 行;错误普查:地址常量折叠(`&arr[常量]`/`&成员`)102、

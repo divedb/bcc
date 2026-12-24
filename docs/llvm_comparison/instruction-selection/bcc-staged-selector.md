@@ -139,7 +139,7 @@ bcc 把这两个点合并成一个显式 pass（§4.4）：`AddressForm` 在 gen
 
 | 事实 | 内容 |
 |---|---|
-| 无树内选择 | `src/codegen/` 产出 `ir::Module` → `IRPrinter` 打 `.ll` → 外部 `llc` 全权选择；`bin/cc_dump.cc` 现有 `-ast-dump`/`-emit-ir`/`-fsyntax-only`/`-I`，无后端选项 |
+| 无树内选择 | `src/codegen/` 产出 `ir::Module` → `IRPrinter` 打 `.ll` → 外部 `llc` 全权选择；`tools/bcc_cc1.cc` 现有 `-ast-dump`/`-emit-ir`/`-fsyntax-only`/`-I`，无后端选项 |
 | IR 形态即 generic MIR 的近亲 | `include/bcc/ir/instruction.hh:16-65`：39 个 opcode（访存 4、整型二元 10、浮点二元 4、比较 2、cast 11、控制 7、call 1）；无向量、无 intrinsic、显式 `load`/`store`、显式 cast |
 | 编码层已就绪 | `src/as/`（已实现、未接入）：`Encoder::Encode(mnemonic, ops, loc)` 单入口（`include/bcc/as/encoder.hh:28`），覆盖 ALU/shift/lea/movext/movabs/push/pop/call/jmp/jcc/setcc/ret；金字节对 `llvm-mc`（`tests/unittest/as/assembler_test.cc`） |
 | 测试基线 | gtest 643 绿；执行 oracle（emitted `.ll` 由 clang 编译执行） |
@@ -462,7 +462,7 @@ std::vector<ArgLoc> AssignRet(const bcc::ir::Type& ret);   // rax（+rdx/xmm1 �
 | `include/bcc/mi/isel_passes.hh` | 新增 | 四个 pass 的声明 + `-mbackend=native` 装配序 | [../machine-ir/machine-pass-pipeline.md](../machine-ir/machine-pass-pipeline.md) |
 | `src/CMakeLists.txt` | 修改 | 新增 `bcc_mi` 库 | — |
 | `tests/unittest/mi/*`、`tests/regression/isel/*` | 新增 | §7 的用例 | — |
-| `bin/cc_dump.cc` | 修改 | `-emit-obj`/`-mbackend`/`-mir-stage`/`-verify-mir`（§6） | — |
+| `tools/bcc_cc1.cc` | 修改 | `-emit-obj`/`-mbackend`/`-mir-stage`/`-verify-mir`（§6） | — |
 
 **不修改**：`src/codegen/*`、`src/ir/*`、`src/as/*`（`Encoder` 原样，经
 `Encoder::EncodeMI` 桥接，桥本身归 [../machine-ir/machine-ir-data-model.md](../machine-ir/machine-ir-data-model.md)
@@ -486,19 +486,19 @@ std::vector<ArgLoc> AssignRet(const bcc::ir::Type& ret);   // rax（+rdx/xmm1 �
 
 ```sh
 # 原生选择（M3 验收前默认仍为 llc 路线）
-cc_dump -emit-obj -mbackend=native t.c
+bcc-cc1 -emit-obj -mbackend=native t.c
 
 # 段间观察（每段后打印 MachineFunction）
-cc_dump -emit-obj -mbackend=native -mir-stage=generic-lower t.c
-cc_dump -emit-obj -mbackend=native -mir-stage=legalize      t.c
-cc_dump -emit-obj -mbackend=native -mir-stage=address-form  t.c
-cc_dump -emit-obj -mbackend=native -mir-stage=select        t.c
+bcc-cc1 -emit-obj -mbackend=native -mir-stage=generic-lower t.c
+bcc-cc1 -emit-obj -mbackend=native -mir-stage=legalize      t.c
+bcc-cc1 -emit-obj -mbackend=native -mir-stage=address-form  t.c
+bcc-cc1 -emit-obj -mbackend=native -mir-stage=select        t.c
 
 # 调试构建：每段后跑 MachineVerifier-lite
-cc_dump -emit-obj -mbackend=native -verify-mir t.c
+bcc-cc1 -emit-obj -mbackend=native -verify-mir t.c
 
 # 回退旧路径（对照/逃生舱，永不自动触发）
-cc_dump -emit-obj -mbackend=llc t.c
+bcc-cc1 -emit-obj -mbackend=llc t.c
 ```
 
 **没有阈值参数**：四段的规则都是精确枚举（提升、折叠、匹配），LLVM 里那些
@@ -565,7 +565,7 @@ cc_dump -emit-obj -mbackend=llc t.c
 
 ```sh
 # 任一阶段后的 MIR（等价 llc -stop-after）
-cc_dump -emit-obj -mbackend=native -mir-stage=select t.c 2>mir.txt >/dev/null
+bcc-cc1 -emit-obj -mbackend=native -mir-stage=select t.c 2>mir.txt >/dev/null
 
 # 未覆盖构造的失败报告（无 ResetMachineFunction 兜底，必须直接可诊断）：
 error: instruction selection failed: function 'f': G_ICMP s16 has no matching

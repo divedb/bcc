@@ -133,7 +133,7 @@ FileCheck-lite 支持的指令：`CHECK`（按顺序向后找）、`CHECK-NEXT`�
 
 ### 3.3 差分执行（`tests/differential/opt_diff_test.sh`，依赖宿主 clang）
 
-对 `tests/differential/corpus/*.c` 的每个程序：`cc_dump -emit-ir -O0` 与 `-O1/-O2` 各生成 `.ll`，
+对 `tests/differential/corpus/*.c` 的每个程序：`bcc-cc1 -emit-ir -O0` 与 `-O1/-O2` 各生成 `.ll`，
 `clang` 编译成可执行文件，运行并比较 stdout+退出码。可选 `--update-expected` 写 `*.expected`。
 不在默认 ctest 中运行（与现有 PP/Lexer 回归“依赖宿主工具链”的约定一致），通过 CTest 标签
 `host-clang` 单独启用：
@@ -290,7 +290,7 @@ TEST_P(OptRegressionTest, OutputMatchesCheckFile) {
   std::string check_file = ReplaceExt(c_file, ".check");
   ASSERT_TRUE(fs::exists(check_file)) << "missing " << check_file;
   auto opts = opt_test::ParseRunLine(ReadFile(c_file));
-  std::string ir = RunCompilerOnFile(c_file, opts);  // 同 cc_dump 的前端 + RunOptimizer
+  std::string ir = RunCompilerOnFile(c_file, opts);  // 同 bcc-cc1 的前端 + RunOptimizer
   auto result = opt_test::CheckFile(ir, ReadFile(check_file));
   EXPECT_TRUE(result.ok) << c_file << "\n" << result.failure << "\nIR:\n" << ir;
 }
@@ -338,7 +338,7 @@ INSTANTIATE_TEST_SUITE_P(OptRegression, OptRegressionTest,
 
 ## 6. 命令行选项（Command-Line Options）
 
-本层不引入 `cc_dump` 的新选项；它的“命令行”是测试与 CTest 的调用方式。
+本层不引入 `bcc-cc1` 的新选项；它的“命令行”是测试与 CTest 的调用方式。
 
 ```sh
 # 全部单元测试 + IR 回归测试（不依赖宿主工具链）
@@ -365,7 +365,7 @@ LLVM 的默认管线本身也有回归测试：`llvm/test/Other/new-pm-defaults.
 
 | 度量 | 方法 | 工具 |
 |---|---|---|
-| 编译时间 | `cc_dump -emit-ir -O2 t.c` 的墙钟时间；对比 `-O0` | `hyperfine`（或 `time`），5 次取中位数；预算：`-O2` ≤ 2× `-O0`（前端本身很小时该比例会被放大，同时记录绝对值） |
+| 编译时间 | `bcc-cc1 -emit-ir -O2 t.c` 的墙钟时间；对比 `-O0` | `hyperfine`（或 `time`），5 次取中位数；预算：`-O2` ≤ 2× `-O0`（前端本身很小时该比例会被放大，同时记录绝对值） |
 | 每 pass 耗时 | `-time-passes` | `observability.md` §6 |
 | IR 规模变化 | `-stats` 的 `InstrDelta` 行 + 模块级 before/after | `IRStats` |
 | 生成代码规模 | `opt -O0/-O2` 输出经 `llc -O0` 汇编后的 `.text` 字节数 | `llvm-readelf -S`、`size` |

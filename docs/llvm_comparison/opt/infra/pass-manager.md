@@ -100,7 +100,7 @@
 
 ### 3.1 现状
 
-没有任何 pass 概念；`cc_dump` 直接调用 codegen。可复用的只有 `bcc_ir` 的数据结构。
+没有任何 pass 概念；`bcc-cc1` 直接调用 codegen。可复用的只有 `bcc_ir` 的数据结构。
 
 ### 3.2 设计
 
@@ -622,7 +622,7 @@ struct LICMPass {
 | `tests/unittest/opt/pass_manager_test.cc` | 新增 | §7 |
 | `tests/CMakeLists.txt` | 新增 `bcc_opt_test` target | 接入测试 |
 
-构建依赖：`bcc_opt` → `bcc_ir`；`cc_dump` 链接 `bcc_opt`（`pipeline-builder-and-cli.md`）。
+构建依赖：`bcc_opt` → `bcc_ir`；`bcc-cc1` 链接 `bcc_opt`（`pipeline-builder-and-cli.md`）。
 
 ---
 

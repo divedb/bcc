@@ -1,4 +1,4 @@
-// pp_dump — a minimal `-E` driver mirroring token_dump.
+// bcc-cpp — a minimal `-E` driver mirroring bcc-lex.
 //
 // Reads a translation unit, runs it through the Preprocessor, and prints the
 // fully preprocessed text (macros expanded, directives consumed, includes

@@ -73,7 +73,7 @@ Dependence Graph*，TOPLAS 1991）：
 
 ### 1.3 优化前后 IR 对比
 
-**(a) 优化前：真实 bcc `-O0` 输出**（`cc_dump -emit-ir /tmp/optdoc/samples/loop_sum.c`）：
+**(a) 优化前：真实 bcc `-O0` 输出**（`bcc-cc1 -emit-ir /tmp/optdoc/samples/loop_sum.c`）：
 
 ```llvm
 define i32 @sum(i32 %n) {
@@ -697,12 +697,12 @@ clang 没有单独控制 mem2reg 的选项；`-O1` 及以上生效。`-O0` 不�
 
 | 目的 | 命令 |
 |---|---|
-| 单独运行 | `cc_dump -emit-ir -passes=mem2reg t.c` |
-| 与化简联动 | `cc_dump -emit-ir -passes='function(simplifycfg,mem2reg,instsimplify)' t.c` |
-| 默认管线 | `cc_dump -emit-ir -O1 t.c`（`default<O1>` 含 `sroa`；SROA 落地前为 `mem2reg`） |
-| 禁用 | `cc_dump -emit-ir -O1 -disable-mem2reg t.c` |
-| 查看统计 | `cc_dump -emit-ir -O1 -stats t.c 2>&1 >/dev/null \| grep mem2reg` |
-| 未提升原因 | `cc_dump -emit-ir -passes=mem2reg -pass-remarks-analysis=mem2reg t.c` |
+| 单独运行 | `bcc-cc1 -emit-ir -passes=mem2reg t.c` |
+| 与化简联动 | `bcc-cc1 -emit-ir -passes='function(simplifycfg,mem2reg,instsimplify)' t.c` |
+| 默认管线 | `bcc-cc1 -emit-ir -O1 t.c`（`default<O1>` 含 `sroa`；SROA 落地前为 `mem2reg`） |
+| 禁用 | `bcc-cc1 -emit-ir -O1 -disable-mem2reg t.c` |
+| 查看统计 | `bcc-cc1 -emit-ir -O1 -stats t.c 2>&1 >/dev/null \| grep mem2reg` |
+| 未提升原因 | `bcc-cc1 -emit-ir -passes=mem2reg -pass-remarks-analysis=mem2reg t.c` |
 
 调节选项：本 pass 没有阈值类参数（算法是精确的）。唯一开关是 `-disable-mem2reg`。
 在 bcc 的管线中它属于**独立 pass**，同时是 `sroa` 的组成部分。
@@ -858,7 +858,7 @@ remark-analysis: mem2reg: function 'escape': alloca 'x' not promoted: address es
 **命令与预期输出**：
 
 ```sh
-$ cc_dump -emit-ir -passes=mem2reg -stats samples/loop_sum.c 2>&1 >/dev/null | grep -E 'mem2reg|InstrDelta'
+$ bcc-cc1 -emit-ir -passes=mem2reg -stats samples/loop_sum.c 2>&1 >/dev/null | grep -E 'mem2reg|InstrDelta'
 mem2reg-NumLocalPromoted      0
 mem2reg-NumSingleStore        2     (retval, n.addr)
 mem2reg-NumDeadAlloca         0
@@ -867,10 +867,10 @@ mem2reg-NumLoadRemoved        7
 mem2reg-NumStoreRemoved       6
 mem2reg   InstrDelta  -15   (before 26, after 11)
 
-$ cc_dump -emit-ir -passes=mem2reg -pass-remarks-analysis=mem2reg samples/mem2reg_escape.c 2>&1 >/dev/null
+$ bcc-cc1 -emit-ir -passes=mem2reg -pass-remarks-analysis=mem2reg samples/mem2reg_escape.c 2>&1 >/dev/null
 remark-analysis: mem2reg: function 'escape': alloca 'x' not promoted: address escapes (used by call)
 
-$ cc_dump -emit-ir -passes=mem2reg -pass-remarks=mem2reg samples/mem2reg_escape.c 2>&1 >/dev/null
+$ bcc-cc1 -emit-ir -passes=mem2reg -pass-remarks=mem2reg samples/mem2reg_escape.c 2>&1 >/dev/null
 remark: mem2reg: function 'escape': alloca 'retval' promoted (1 store)
 remark: mem2reg: function 'uninit': alloca 'x' promoted (1 store)
 ```
@@ -878,8 +878,8 @@ remark: mem2reg: function 'uninit': alloca 'x' promoted (1 store)
 **查看改了哪些指令**：
 
 ```sh
-cc_dump -emit-ir -passes=mem2reg -print-before=mem2reg -print-after=mem2reg samples/loop_sum.c 2>dump.txt >/dev/null
-cc_dump -emit-ir -O1 -print-changed=diff samples/loop_sum.c 2>&1 >/dev/null | less   # 逐指令 diff
+bcc-cc1 -emit-ir -passes=mem2reg -print-before=mem2reg -print-after=mem2reg samples/loop_sum.c 2>dump.txt >/dev/null
+bcc-cc1 -emit-ir -O1 -print-changed=diff samples/loop_sum.c 2>&1 >/dev/null | less   # 逐指令 diff
 ```
 
 编译耗时：`-time-passes` 中 `mem2reg` 一行；运行性能：`testing-and-verification.md` §6 的

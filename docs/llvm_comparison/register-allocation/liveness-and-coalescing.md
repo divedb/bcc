@@ -255,8 +255,8 @@ addPass(&MachineLICMID);                        // 重载/remat 外提
 
 ### 3.1 现状分析
 
-bcc 管线止于 `bin/cc_dump.cc` 的 `-emit-ir`：`CodeGenModule`（`src/codegen/`）
-产出 `ir::Module`，`IRPrinter` 打印 LLVM 语法 `.ll` 文本（`cc_dump.cc` :92）；
+bcc 管线止于 `tools/bcc_cc1.cc` 的 `-emit-ir`：`CodeGenModule`（`src/codegen/`）
+产出 `ir::Module`，`IRPrinter` 打印 LLVM 语法 `.ll` 文本（`bcc_cc1.cc` :92）；
 仓库内**没有任何 `llc` 调用**——寄存器分配整体处于"委托外部 `llc` 离线对照"的
 状态，bcc 自身无机器 IR、无活跃性、无合并器。现有的寄存器事实源只有汇编器侧的
 `include/bcc/as/register.hh` / `src/as/register.cc`：`RegClass`（`kGpr8`/
@@ -636,10 +636,10 @@ llc -O2 -debug-only=calcspillweights …       # CalcSpillWeights.cpp
 
 | 目的 | 命令 |
 |---|---|
-| 打印 PHI 消除/两地址/合并后的 MI | `cc_dump -emit-mir -run-pass=phi-elimination,two-address-rewrite,coalescer x.c` |
-| 打印区间（格式对齐 LLVM `INTERVALS` 段） | `cc_dump -emit-mir -run-pass=liveintervals -print-intervals x.c` |
-| 单 pass 统计 | `cc_dump -emit-mir -run-pass=… -stats x.c`（§8 指标） |
-| 关合并（差分对照用） | `cc_dump -emit-mir -no-coalescer …` |
+| 打印 PHI 消除/两地址/合并后的 MI | `bcc-cc1 -emit-mir -run-pass=phi-elimination,two-address-rewrite,coalescer x.c` |
+| 打印区间（格式对齐 LLVM `INTERVALS` 段） | `bcc-cc1 -emit-mir -run-pass=liveintervals -print-intervals x.c` |
+| 单 pass 统计 | `bcc-cc1 -emit-mir -run-pass=… -stats x.c`（§8 指标） |
+| 关合并（差分对照用） | `bcc-cc1 -emit-mir -no-coalescer …` |
 
 命名与 `-run-pass=` 语法对齐 LLVM（`machine-pass-pipeline.md` 的驱动框架）；
 `-no-coalescer` 是差分测试的 A/B 开关，不进默认管线。
@@ -738,7 +738,7 @@ tests/regression/mi/ra-prepasses/*.c|.check     # 端到端 MIR 快照
 （段列表 + RegMasks 行），保证与 `llc` 输出肉眼可比：
 
 ```sh
-$ cc_dump -emit-mir -run-pass=liveintervals -print-intervals samples/loop_sum.c
+$ bcc-cc1 -emit-mir -run-pass=liveintervals -print-intervals samples/loop_sum.c
 ********** INTERVALS **********
 %3 = [16r,64r)  # 贯穿示例：entry 定义 → exit 返回，横跨 3 块
 ```

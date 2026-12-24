@@ -1,4 +1,4 @@
-// cc_dump — a minimal C front-end driver: preprocess, parse, and semantically
+// bcc-cc1 — a minimal C front-end driver: preprocess, parse, and semantically
 // analyze a translation unit, reporting diagnostics.
 //
 // Supported flags:

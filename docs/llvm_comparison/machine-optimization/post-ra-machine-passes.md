@@ -463,7 +463,7 @@ TargetPassConfig::addMachinePasses()            # TargetPassConfig.cpp:983
 
 bcc（`main`，5962468 之后）**没有任何机器级优化**，也没有机器层：
 
-- 编译管线到 `ir::Module` 为止：`bin/cc_dump.cc` 的 `-emit-ir` 路径（`bin/cc_dump.cc:87-95`）
+- 编译管线到 `ir::Module` 为止：`tools/bcc_cc1.cc` 的 `-emit-ir` 路径（`tools/bcc_cc1.cc:87-95`）
   走 `codegen::CodeGenModule` → `ir::Module` → `IRPrinter` 打印 LLVM 语法文本；
   机器级一切（ISel、RA、调度、机器优化、发射）全部委托外部 `llc`——bcc 不生成 `.s`
   也不调用任何外部进程。
@@ -610,7 +610,7 @@ bcc 对应：PEI 产生的 prologue/epilogue 指令打标记后同样免改写�
 | `include/bcc/mi/machine_optimization.hh` | 新增（规划） | `MachineOptimizationPass`/`CopyTracker`/`NextFlagDefBeforeUse` | 本文 §4 |
 | `src/mi/machine_optimization.cc` | 新增（规划） | pass 实现：块内窗口循环 + tail merge | 实现 |
 | `src/mi/CMakeLists.txt` | 修改（规划） | 加入上述 `.cc` | 构建 |
-| `bin/cc_dump.cc` | 修改（规划） | `-mopt-machine-*` 选项接线（§6） | 驱动 |
+| `tools/bcc_cc1.cc` | 修改（规划） | `-mopt-machine-*` 选项接线（§6） | 驱动 |
 | `tests/unittest/mi/machine_optimization_test.cc` | 新增（规划） | MIR 级规则单测 | 验证 |
 | `tests/regression/mi/peephole/*.mir|.check` | 新增（规划） | 每规则一个金 MIR | 回归 |
 | `tests/differential/corpus/` | 扩充（规划） | EFLAGS 压力用例 | §7 |
@@ -649,7 +649,7 @@ bcc 对应：PEI 产生的 prologue/epilogue 指令打标记后同样免改写�
 | 统计 | `-mopt-stats`（§8） |
 
 命名对齐 LLVM 的语义分档：`-tail-merge-size`（阈值类）、`-disable-…`（开关类）→
-bcc 用 `-mopt-…` 前缀集中于驱动层（bcc 无独立 llc 阶段，机器管线在 `cc_dump` 内）。
+bcc 用 `-mopt-…` 前缀集中于驱动层（bcc 无独立 llc 阶段，机器管线在 `bcc-cc1` 内）。
 
 ## 7. 测试与验证方案（Testing & Verification）
 
@@ -694,7 +694,7 @@ A3（tail merge）若在语料上无可测体积收益（<0.5% `.text`），允�
 | B5-T3 窗口规则表 R2–R8 | T1；`bcc-machine-peephole.md` §4 | 规则表 + 金 MIR 回归 | 每规则 ≥1 命中用例 + ≥1 不命中用例；T2 全绿 |
 | B5-T4 死清理段 | B5-T3 | 规则改写后的死指令删除 | 改写产生的死链 100% 清理；无 use 的指令不复活 |
 | B5-T5 TailMerge-lite（A3） | B4（epilogue 形态稳定） | `RunTailMerge` | 返回块合并正确；T6 对齐语义用例全绿 |
-| B5-T6 驱动接线 + 统计 | T2–T5 | `cc_dump` 选项、`-mopt-stats` | §6 选项全部生效；§8 统计自洽（InstrDelta = 各规则代数和） |
+| B5-T6 驱动接线 + 统计 | T2–T5 | `bcc-cc1` 选项、`-mopt-stats` | §6 选项全部生效；§8 统计自洽（InstrDelta = 各规则代数和） |
 | B5-T7 全语料差分 + 量化验收 | T6 | 报告 | T3–T4 100% 一致；T9 达 roadmap M6 指标（体积 ≤2×、copy <10%）；643 gtest 保持全绿 |
 | B5-T8 LLVM 交叉抽查 | T7 | 归因文档（T8 分歧记录） | 同源程序上 bcc 规则形态与 `llc` 同族 pass 方向一致；分歧逐条归因并给出采纳/拒绝结论 |
 

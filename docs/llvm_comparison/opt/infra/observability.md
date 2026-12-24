@@ -398,7 +398,7 @@ if (ORE.Enabled(DEBUG_TYPE, RemarkKind::kAnalysis))
 
 ```sh
 # 1) 单个 pass 前后的 IR
-$ cc_dump -emit-ir -passes=mem2reg -print-before=mem2reg -print-after=mem2reg sum.c 2>dump.txt >/dev/null
+$ bcc-cc1 -emit-ir -passes=mem2reg -print-before=mem2reg -print-after=mem2reg sum.c 2>dump.txt >/dev/null
 $ head -3 dump.txt
 ; *** IR Dump Before mem2reg on sum ***
 define i32 @sum(i32 %n) {
@@ -407,7 +407,7 @@ entry:
 ; *** IR Dump After mem2reg on sum ***
 
 # 2) 只看被改变的函数
-$ cc_dump -emit-ir -O1 -print-changed cse.c 2>&1 >/dev/null | grep '^\*\*\*'
+$ bcc-cc1 -emit-ir -O1 -print-changed cse.c 2>&1 >/dev/null | grep '^\*\*\*'
 *** IR Dump At Start: module ***
 *** IR Dump After mem2reg on f ***
 *** IR Dump After instcombine on f ***
@@ -415,7 +415,7 @@ $ cc_dump -emit-ir -O1 -print-changed cse.c 2>&1 >/dev/null | grep '^\*\*\*'
 *** IR Pass early-cse on f ignored ***
 
 # 3) 统计（含每 pass 指令数变化）
-$ cc_dump -emit-ir -O1 -stats cse.c 2>&1 >/dev/null | grep -E 'mem2reg|early-cse|InstrDelta'
+$ bcc-cc1 -emit-ir -O1 -stats cse.c 2>&1 >/dev/null | grep -E 'mem2reg|early-cse|InstrDelta'
 mem2reg-NumPromoted      6   Number of alloca's promoted
 mem2reg-NumLoadRemoved   8   Number of loads removed
 early-cse-NumCSE         2   Number of instructions CSE'd
@@ -423,11 +423,11 @@ mem2reg   InstrDelta   -16   (before 36, after 20)
 early-cse InstrDelta    -2   (before 20, after 18)
 
 # 4) 未触发原因
-$ cc_dump -emit-ir -O2 -pass-remarks-analysis='loop-unroll' sum.c 2>&1 >/dev/null | grep remark
+$ bcc-cc1 -emit-ir -O2 -pass-remarks-analysis='loop-unroll' sum.c 2>&1 >/dev/null | grep remark
 remark-analysis: loop-unroll: function 'sum': loop not unrolled: trip count not computable at compile time and runtime unrolling disabled by -Xopt -loop-unroll-runtime=false
 
 # 5) 计时
-$ cc_dump -emit-ir -O2 -time-passes sqlite3.c 2>&1 >/dev/null | tail -6
+$ bcc-cc1 -emit-ir -O2 -time-passes sqlite3.c 2>&1 >/dev/null | tail -6
    ---User Time---   --Wall Time---  --- Name ---
    0.0121 ( 21.3%)    0.0122   mem2reg
    0.0104 ( 18.3%)    0.0106   instcombine

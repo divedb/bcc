@@ -562,11 +562,11 @@ bcc 目标管线（架构总览 §6.2–6.4）同构：`loop(...)` 出现处即�
 
 | 目的 | 命令 |
 |---|---|
-| 打印循环 | `cc_dump -emit-ir -passes='function(print<loop-info>)' t.c` |
-| 单独规范化 | `cc_dump -emit-ir -passes='function(loop-simplify)' t.c` |
-| 循环 pass 容器 | `cc_dump -emit-ir -passes='function(loop(licm))' t.c`（适配器自动先规范化） |
-| 自验证 | `cc_dump -emit-ir -O2 -verify-loop-info t.c`；细粒度 `-passes='function(loop-simplify,verify<loop-info>)'` |
-| 与 `-verify-each` 组合 | `cc_dump -emit-ir -O2 -verify-each -verify-loop-info t.c` |
+| 打印循环 | `bcc-cc1 -emit-ir -passes='function(print<loop-info>)' t.c` |
+| 单独规范化 | `bcc-cc1 -emit-ir -passes='function(loop-simplify)' t.c` |
+| 循环 pass 容器 | `bcc-cc1 -emit-ir -passes='function(loop(licm))' t.c`（适配器自动先规范化） |
+| 自验证 | `bcc-cc1 -emit-ir -O2 -verify-loop-info t.c`；细粒度 `-passes='function(loop-simplify,verify<loop-info>)'` |
+| 与 `-verify-each` 组合 | `bcc-cc1 -emit-ir -O2 -verify-each -verify-loop-info t.c` |
 
 `print`/`verify` 保留元素的参数 `loops`（`pipeline-builder-and-cli.md` §3.3）。
 **策略归属**：`loop-simplify` 是独立 pass + `loop(...)` 容器的内置前置；LCSSA 是工具

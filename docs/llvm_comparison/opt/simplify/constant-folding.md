@@ -83,7 +83,7 @@
 
 ### 1.3 优化前后 IR 对比
 
-**(a) 优化前：真实 bcc `-O0` 输出**（`cc_dump -emit-ir /tmp/optdoc/wave1_a1/constant_folding.c`，
+**(a) 优化前：真实 bcc `-O0` 输出**（`bcc-cc1 -emit-ir /tmp/optdoc/wave1_a1/constant_folding.c`，
 样例源码与全文 IR 见 `/tmp/optdoc/wave1_a1/`；这里截取 `fold_arith` 与 `fold_fp` 的入口块，
 未改写任何指令）：
 
@@ -630,10 +630,10 @@ LLVM 没有关闭常量折叠的选项（`-disable-` 系列只针对 pass；能�
 
 | 目的 | 命令 |
 |---|---|
-| 默认（全级别折叠开启） | `cc_dump -emit-ir x.c`（-O0 输出即含折叠结果） |
-| 关闭 codegen 期折叠（对照实验/调试） | `cc_dump -emit-ir -Xopt -irbuilder-fold=false x.c` |
-| 观察 pass 期折叠 | `cc_dump -emit-ir -passes='function(mem2reg,instsimplify,instcombine)' x.c` |
-| 统计 | `cc_dump -emit-ir -O1 -stats x.c 2>&1 >/dev/null \| grep constant-fold` |
+| 默认（全级别折叠开启） | `bcc-cc1 -emit-ir x.c`（-O0 输出即含折叠结果） |
+| 关闭 codegen 期折叠（对照实验/调试） | `bcc-cc1 -emit-ir -Xopt -irbuilder-fold=false x.c` |
+| 观察 pass 期折叠 | `bcc-cc1 -emit-ir -passes='function(mem2reg,instsimplify,instcombine)' x.c` |
+| 统计 | `bcc-cc1 -emit-ir -O1 -stats x.c 2>&1 >/dev/null \| grep constant-fold` |
 
 `-Xopt` 调节项（`pipeline-builder-and-cli.md` §4.2 的 `opt::cl::BoolOpt`）：
 
@@ -741,7 +741,7 @@ TEST_F(OptTest, CodegenFoldsConstantArithAtO0) {
 | Verifier | 折叠只替换值、不产生新指令形态；`-verify-each` 常规覆盖（`ir-verifier.md`） |
 | 穷举（主防线） | `tests/unittest/opt/constant_fold_exhaustive_test.cc`：对 i8 全部 11 种整数二元与 10 种 icmp 谓词做 256×256 全操作数穷举（含除 0、INT_MIN÷(-1)、移位 ≥ 8 的 128 个量），对照 `tests/unittest/opt/reference_eval.hh`（`testing-and-verification.md` §3.4） |
 | 差分执行 | `tests/differential/opt_diff_test.sh` 语料中含常量算术的程序：`-O0`（折叠开启）与宿主 clang 编译结果一致 |
-| LLVM 交叉对照 | 把同源程序分别交给 `cc_dump -emit-ir` 与 `clang -O0 -S -emit-llvm`，比较常量折叠事实（`store i32 7` 类），调试辅助 |
+| LLVM 交叉对照 | 把同源程序分别交给 `bcc-cc1 -emit-ir` 与 `clang -O0 -S -emit-llvm`，比较常量折叠事实（`store i32 7` 类），调试辅助 |
 | FP 抽查 | float 用例（1.5·2.0、0.1f+0.2f 类）与硬件/`clang -O0` 的位型逐位对照 |
 
 ### 7.4 测试文件路径与自动化集成
@@ -789,14 +789,14 @@ CHECK-NOT: sdiv i32
 
 ```sh
 # bcc（目标形态示例；数值以实际运行为准）
-$ cc_dump -emit-ir -O1 -stats constant_folding.c 2>&1 >/dev/null | grep -E 'constant-fold|InstrDelta'
+$ bcc-cc1 -emit-ir -O1 -stats constant_folding.c 2>&1 >/dev/null | grep -E 'constant-fold|InstrDelta'
 constant-fold-NumFoldedInt      12
 constant-fold-NumFoldedFP        2
 constant-fold-NumFPRejected      0
 instsimplify InstrDelta  -6   (before 26, after 20)
 
 # 看被改的指令：宿主 pass 前后对比
-$ cc_dump -emit-ir -passes='function(mem2reg,instsimplify)' -print-before=instsimplify \
+$ bcc-cc1 -emit-ir -passes='function(mem2reg,instsimplify)' -print-before=instsimplify \
     -print-after=instsimplify constant_folding.c 2>dump.txt >/dev/null
 $ grep -c 'IR Dump' dump.txt
 2

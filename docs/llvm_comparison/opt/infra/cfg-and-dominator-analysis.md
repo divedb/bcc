@@ -590,11 +590,11 @@ opt -passes='function(view-cfg)' -disable-output x.ll               # 外部查�
 
 | 目的 | 命令 |
 |---|---|
-| 打印支配树 | `cc_dump -emit-ir -passes='function(mem2reg,print<domtree>)' t.c` |
+| 打印支配树 | `bcc-cc1 -emit-ir -passes='function(mem2reg,print<domtree>)' t.c` |
 | 打印后支配/边界 | `-passes='function(print<postdomtree>)'` / `-passes='function(print<domfrontier>)'` |
-| 树自验证 | `cc_dump -emit-ir -O2 -verify-dom-info t.c`；细粒度 `-passes='function(verify<domtree>)'` |
-| CFG 图 | `cc_dump -emit-ir -passes='function(dot-cfg)' t.c`（写 `<func>.dot`；无 view） |
-| 与 `-verify-each` 组合 | `cc_dump -emit-ir -O2 -verify-each -verify-dom-info t.c` |
+| 树自验证 | `bcc-cc1 -emit-ir -O2 -verify-dom-info t.c`；细粒度 `-passes='function(verify<domtree>)'` |
+| CFG 图 | `bcc-cc1 -emit-ir -passes='function(dot-cfg)' t.c`（写 `<func>.dot`；无 view） |
+| 与 `-verify-each` 组合 | `bcc-cc1 -emit-ir -O2 -verify-each -verify-dom-info t.c` |
 
 `print`/`verify` 是保留元素（`pipeline-builder-and-cli.md` §3.3），分析名必须在注册表中
 （`domtree`/`postdomtree`/`domfrontier`），未知名字报 `unknown analysis`。
@@ -689,7 +689,7 @@ tests/differential/opt_diff_test.sh              # CFG 变换类 pass 的差分�
   | `domtree-NumIncrementalUpdates` | 逐边增量应用的次数 |
   | `domtree-NumVerifyFailures` | `verify<domtree>` 失败次数 |
 
-  预期输出（目标形态示例）：`cc_dump -emit-ir -O2 -stats t.c 2>&1 >/dev/null | grep domtree`。
+  预期输出（目标形态示例）：`bcc-cc1 -emit-ir -O2 -stats t.c 2>&1 >/dev/null | grep domtree`。
 - **查看改了什么**：CFG 变换类 pass 配合 `-print-changed=diff`（`observability.md` §6.1）
   与 `-passes='function(simplifycfg,print<domtree>)'` 的前后树对比。
 - `-verify-dom-info` 与 `-verify-each` 的分工：前者校验分析结果与 IR 一致（陈旧树），

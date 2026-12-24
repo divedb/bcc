@@ -33,13 +33,13 @@ ir_mutation_test）**。
 
 ### 0.1 构建、运行、检查（仓库现状已核实）
 
-当前可直接使用的命令（旗标以 `bin/cc_dump.cc:34-48` 的解析为准——现状只支持
+当前可直接使用的命令（旗标以 `tools/bcc_cc1.cc:34-48` 的解析为准——现状只支持
 `-ast-dump`、`-emit-ir`、`-fsyntax-only`、`-I<dir>`）：
 
 ```sh
 # 配置 + 构建本路线图涉及的组件
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build -j "$(nproc)" --target cc_dump bcc_ir_test
+cmake --build build -j "$(nproc)" --target bcc-cc1 bcc_ir_test
 
 # 运行 IR 层测试目标（use 链表已接入；verifier/cfg/folder 落地后该目标增长）
 ./build/tests/bcc_ir_test
@@ -48,7 +48,7 @@ cmake --build build -j "$(nproc)" --target cc_dump bcc_ir_test
 ctest --test-dir build --output-on-failure
 
 # 检查一个程序当前的编译输出
-./build/bin/cc_dump -emit-ir /tmp/t.c
+./build/bin/bcc-cc1 -emit-ir /tmp/t.c
 ```
 
 规划中的命令与旗标（Phase 1 创建 `bcc_opt_test`，Phase 3 落地 `-O0/-O1`、
@@ -56,13 +56,13 @@ ctest --test-dir build --output-on-failure
 [../opt/infra/pipeline-builder-and-cli.md](../opt/infra/pipeline-builder-and-cli.md)）：
 
 ```sh
-./build/bin/cc_dump -emit-ir -O0 /tmp/t.c
-./build/bin/cc_dump -emit-ir -O1 /tmp/t.c
-./build/bin/cc_dump -emit-ir -O1 -verify-each -stats /tmp/t.c
+./build/bin/bcc-cc1 -emit-ir -O0 /tmp/t.c
+./build/bin/bcc-cc1 -emit-ir -O1 /tmp/t.c
+./build/bin/bcc-cc1 -emit-ir -O1 -verify-each -stats /tmp/t.c
 
 # 差分执行（预言机；方法论见 ../opt/infra/testing-and-verification.md）
-./build/bin/cc_dump -emit-ir -O0 t.c > /tmp/o0.ll && clang /tmp/o0.ll -o /tmp/o0
-./build/bin/cc_dump -emit-ir -O1 t.c > /tmp/o1.ll && clang /tmp/o1.ll -o /tmp/o1
+./build/bin/bcc-cc1 -emit-ir -O0 t.c > /tmp/o0.ll && clang /tmp/o0.ll -o /tmp/o0
+./build/bin/bcc-cc1 -emit-ir -O1 t.c > /tmp/o1.ll && clang /tmp/o1.ll -o /tmp/o1
 /tmp/o0 > /tmp/o0.out; echo "exit=$?" >> /tmp/o0.out
 /tmp/o1 > /tmp/o1.out; echo "exit=$?" >> /tmp/o1.out
 diff /tmp/o0.out /tmp/o1.out && echo PASS
@@ -180,7 +180,7 @@ V14 正向 use 链审计（`debug_check_use_lists`）全部落地；V11/V12 的
 codegen 语料集成——`codegen_test.cc` 的
 `VerifierAcceptsCodegenOutput`）。
 
-**优化目标**：结构检查器，运行于 (a) `cc_dump` 的 codegen 之后、(b) pass 之间的
+**优化目标**：结构检查器，运行于 (a) `bcc-cc1` 的 codegen 之后、(b) pass 之间的
 `-verify-each`、(c) 每个优化器单测——让畸形 IR 在*产生地*暴露，而不是成为下游
 神秘的 miscompile。LLVM：`llvm/lib/IR/Verifier.cpp`（phi 支配、终结符形态、类型
 一致的直接模型）；LLVM 在 `opt`/`llc` 的断言构建中于每个管线阶段之间运行它——
@@ -463,15 +463,15 @@ overdefined（保守）。
 
 ### 4.1 Step 3.1 — 驱动集成：`-O0/-O1`、`-verify-each`、`-print-after`
 
-**目标**：把 pass 亮出来：`cc_dump` 旗标解析沿用现有风格（`bin/cc_dump.cc:34-48`
+**目标**：把 pass 亮出来：`bcc-cc1` 旗标解析沿用现有风格（`tools/bcc_cc1.cc:34-48`
 的循环上扩展）——`-O0`（默认，现状行为）、`-O1`（上述管线）、调试旗标
 `-verify-each`、`-print-after-all`（经管理器观察器）、`-stats`。在
 `parser.ParseTranslationUnit()` 之后、`-emit-ir` 打印之前：若 `-O1` 则
 `opt::RunDefaultPipeline(*module)`。LLVM 对应物：`opt` 经 `PassBuilder` 构造管线
 （`llvm/lib/Passes/PassBuilderPipelines.cpp`；O1 形状：规范化 → 迭代 → 清理）与
 `StandardInstrumentations.cpp`（`-print-after-all`、`-time-passes`）。
-**涉及文件（规划）**：`bin/cc_dump.cc`、新 `include/bcc/opt/pipeline.hh` +
-`src/opt/pipeline.cc`、`cc_dump` 链接 `bcc_opt`。
+**涉及文件（规划）**：`tools/bcc_cc1.cc`、新 `include/bcc/opt/pipeline.hh` +
+`src/opt/pipeline.cc`、`bcc-cc1` 链接 `bcc_opt`。
 **验收**：端到端源码 → `Optimize(code, default pipeline)` 断言；`-O1` 对 5 个
 语料文件与 `-O0` 的 diff 符合预期（人工检查清单入库）。
 
@@ -484,7 +484,7 @@ overdefined（保守）。
 `llvm/include/llvm/ADT/Statistic.h`，由 `opt`/`llc` 展示）。
 **涉及文件（规划）**：新 `include/bcc/opt/stats.hh` + `src/opt/stats.cc`：
 `IRStats{functions, blocks, instructions, allocas, loads, stores, phis, calls}`、
-`Collect(const ir::Module&)`、`EmitStatsTable(...)`；接进 `cc_dump -stats`（管线
+`Collect(const ir::Module&)`、`EmitStatsTable(...)`；接进 `bcc-cc1 -stats`（管线
 前后各采一次）并在 `pipeline_test.cc` 断言。定义的度量（每语料文件）：总指令、
 load/store/alloca/phi 计数、派生 `instr_delta%`——§3.7 门禁与路线图 M1 标准都用
 这些数字量测。
@@ -517,7 +517,7 @@ shell 脚本 + 语料，因为这与仓库既有回归 runner 风格一致，如
 **程序级性能评估**（在 IR 计数之外回答"优化是否有益"）：每个语料 `.c` 在
 `-O0`/`-O1` 编到 `.ll`、用 `clang -O0` 构建（固定后端），量测 (a) 生成 `.text`
 字节与动态指令数（`objdump -d | wc -l`）、(b) 二进制墙钟运行时（5 次中位数；
-语料确定性故可重复）。编译时间回归护栏：语料上 `cc_dump -O1` 中位时间 ≤ 2×
+语料确定性故可重复）。编译时间回归护栏：语料上 `bcc-cc1 -O1` 中位时间 ≤ 2×
 `-O0`（pass 近线性；轮次上限 3）。内存：最大语料文件 `/usr/bin/time -v` max RSS
 < 2×（use 链表是主要新分配）。
 

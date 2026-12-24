@@ -424,7 +424,7 @@ libcall 规则（B）；PartiallyInlineLibCalls、ExpandMemCmp、LowerExpectIntr
   解析产物必须通过 `ir::VerifyModule`（`ir-verifier.md`）——**解析器不重复做校验**。
 - 工具 `bcc_opt`：`bcc_opt -passes=… [-print-*] [-S] file.ll`——复用 `RunOptimizer`
   （`pipeline-builder-and-cli.md` §4.3），只是输入来自解析器而非 codegen；
-  `cc_dump` 主体不变。
+  `bcc-cc1` 主体不变。
 
 **对 `-O0` 输出的影响**：无。
 
@@ -738,10 +738,10 @@ class IRPrinter {
 | 选项 | LLVM 对应 | bcc 设计 | 小节 |
 |---|---|---|---|
 | `clang -O0` 下 IR 含 select/`nsw`/volatile | 同左（Clang 任何级别都发标志） | codegen 恒发（§3.1–§3.4），无开关 | — |
-| `opt -disable-output`+`-print-after-all` | 观测 | `cc_dump -print-after-all`（既有观测约定） | — |
+| `opt -disable-output`+`-print-after-all` | 观测 | `bcc-cc1 -print-after-all`（既有观测约定） | — |
 | `opt -view-delinearization` 等 pass 特有项 | — | 不适用 | — |
-| `-print-loc` | `opt -print-module-scope` 之外的调试选项族（LLVM 无同名项；`DebugLoc` 由 metadata 打印） | `cc_dump -emit-ir -print-loc x.c`：指令行尾 `; loc:` | §3.5 |
-| `-fno-builtin` | clang：关 libcall 知识 | `cc_dump -emit-ir -fno-builtin` | §3.6 |
+| `-print-loc` | `opt -print-module-scope` 之外的调试选项族（LLVM 无同名项；`DebugLoc` 由 metadata 打印） | `bcc-cc1 -emit-ir -print-loc x.c`：指令行尾 `; loc:` | §3.5 |
+| `-fno-builtin` | clang：关 libcall 知识 | `bcc-cc1 -emit-ir -fno-builtin` | §3.6 |
 | `-Os`/`-Oz` | clang → `optsize`/`minsize` 属性 | 同（`call-graph-and-function-attributes.md` §6.3） | §3.3 |
 | `bcc_opt -passes=… file.ll` | `opt -passes=… file.ll`（`llvm/tools/opt/opt.cpp`） | 新工具（§3.7） | §3.7 |
 | `-Xopt -emit-nsw=false`（过渡开关） | 无 | 提案：§3.4 落地的第一个版本提供，用于现有差分语料的二分定位；稳定后移除 | §3.4 |
@@ -867,5 +867,5 @@ TEST_F(CodeGenTest, SignedArithCarriesNswUnsignedDoesNot) {
 
 完成定义：解锁矩阵中所有 ◉ 项的依赖方（对应优化文档）在其 §1.2/§3.1 引用的前置已
 落地并通过各自的验收；33 个 codegen 测试（更新后）与 986 个既有测试全绿；
-`cc_dump -emit-ir -O0` 的输出与设计规则逐条一致（volatile 标注、有符号 `nsw`、属性组、
+`bcc-cc1 -emit-ir -O0` 的输出与设计规则逐条一致（volatile 标注、有符号 `nsw`、属性组、
 select 快路径）。

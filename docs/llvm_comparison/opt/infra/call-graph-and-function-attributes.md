@@ -113,7 +113,7 @@ attributes #0 = { nocallback nocreateundeforpoison nofree nosync nounwind specul
 |---|---|---|
 | `Function`（linkage、`IsUsed`、参数、块） | `include/bcc/ir/function.hh:15-68`（linkage 继承自 `GlobalValue`，`value.hh:211-238`；`is_used_` :67） | 调用图节点 |
 | `CallInst::GetCallee/GetNumArgs/GetFunctionType` | `include/bcc/ir/instruction.hh:359-380` | 边的来源；间接调用可由 `GetCallee()` 是否为 `Function` 判定 |
-| 函数指针调用的真实形态（`call i32 %0(i32 %1, i32 %2)`） | 实测 `/tmp/optdoc/ir/fptr.o0.ll`（`cc_dump -emit-ir fptr.c`） | 间接边测试样例 |
+| 函数指针调用的真实形态（`call i32 %0(i32 %1, i32 %2)`） | 实测 `/tmp/optdoc/ir/fptr.o0.ll`（`bcc-cc1 -emit-ir fptr.c`） | 间接边测试样例 |
 | linkage：`static` → `internal` | `src/codegen/codegen_module.cc:37-39` | interposition 取舍的依据（§3.5） |
 | `Module::GetFunction(name)`（线性扫描）、`GetFunctions()` | `include/bcc/ir/module.hh:47-52,66-69` | 构建调用图时的名字表（自建哈希避免 O(n²)） |
 | AST：`FunctionDecl::IsInline()`/`IsNoreturn()` | `include/bcc/ast/decl.hh:208-209` | `noreturn` 属性的前端来源 |
@@ -509,7 +509,7 @@ ForEachSCCInPostOrder(m, cg, [&](const Scc& scc) {
 | `src/ir/ir_printer.cc` | 修改 | `PrintFunctionDefinition`/`PrintFunctionDeclaration` 打印属性组与参数属性；新增 `#0 = { … }` 组收集 | §3.3 打印格式 |
 | `src/codegen/codegen_module.cc` | 修改 | `GetOrCreateFunction` 从 `fd->IsNoreturn()` 置 `kNoReturn`；统一置 `kNoUnwind` | §3.3 |
 | `src/codegen/codegen_function.cc` | 修改 | 参数限定符读取：`T * restrict` → `kNoAlias`（读 `ParmVarDecl` 类型的 `HasRestrict()`，`ast/type.hh:33`） | §3.3 |
-| `bin/cc_dump.cc` / `bin/opt_driver.*` | 修改 | `-Os/-Oz` → 全函数 `optsize`/`minsize`；`-fno-builtin` → `kNoBuiltins` | §6 |
+| `tools/bcc_cc1.cc` / `bin/opt_driver.*` | 修改 | `-Os/-Oz` → 全函数 `optsize`/`minsize`；`-fno-builtin` → `kNoBuiltins` | §6 |
 | `include/bcc/opt/analysis/call_graph.hh`、`src/opt/analysis/call_graph.cc` | 新增 | `CallGraphAnalysis`、`SCCIterator`、`ForEachSCCInPostOrder`、两个 print pass、`CallGraphUpdater` | §3.2/§4.3 |
 | `include/bcc/opt/analysis/target_library_info.hh`、`src/opt/analysis/target_library_info.cc` | 新增 | `LibFunc` 表 | §3.5/§4.4 |
 | `src/opt/pass_registry.cc` | 修改 | 注册 `print-callgraph`、`print-callgraph-sccs`、`dot-callgraph`（模块 pass） | §6 |
@@ -549,11 +549,11 @@ clang -fno-builtin -O2 -c x.c       # 等价于给函数置 no-builtins 属性
 
 | 目的 | 命令 |
 |---|---|
-| 打印调用图 | `cc_dump -emit-ir -passes='print-callgraph' x.c`（stderr） |
-| 打印 SCC | `cc_dump -emit-ir -passes='print-callgraph-sccs' x.c` |
-| 图形输出 | `cc_dump -emit-ir -passes='dot-callgraph' x.c`（写 callgraph.dot） |
-| 关闭 libfunc 知识 | `cc_dump -emit-ir -fno-builtin -O2 x.c` |
-| 尺寸属性 | `cc_dump -emit-ir -Os x.c`（全函数 `optsize`） |
+| 打印调用图 | `bcc-cc1 -emit-ir -passes='print-callgraph' x.c`（stderr） |
+| 打印 SCC | `bcc-cc1 -emit-ir -passes='print-callgraph-sccs' x.c` |
+| 图形输出 | `bcc-cc1 -emit-ir -passes='dot-callgraph' x.c`（写 callgraph.dot） |
+| 关闭 libfunc 知识 | `bcc-cc1 -emit-ir -fno-builtin -O2 x.c` |
+| 尺寸属性 | `bcc-cc1 -emit-ir -Os x.c`（全函数 `optsize`） |
 
 本层属于"独立分析 + 独立 print pass"；`-fno-builtin` 是驱动选项（进
 `DriverOptions`，映射为函数属性）。
@@ -573,7 +573,7 @@ clang -fno-builtin -O2 -c x.c       # 等价于给函数置 no-builtins 属性
 | 5 | 调用外部声明 | `die()` 无体 | 边指向外部节点；不影响 SCC 计算 |
 | 6 | 失效 | 假 pass 删一个 call、返回 `None()` | `CallGraphResult::Invalidate` 返回 true；重取重建 |
 | 7 | `_Noreturn` 传递 | `/tmp/optdoc/samples/noret.c` | `@die` 定义带 `noreturn`；声明打印 `attributes #1 = { noreturn nounwind }` |
-| 8 | `-Os` | `cc_dump -Os` | 每个定义带 `optsize`；`-O0` 不带 |
+| 8 | `-Os` | `bcc-cc1 -Os` | 每个定义带 `optsize`；`-O0` 不带 |
 | 9 | `restrict` 参数 | `void f(int * restrict a, int * restrict b)` | 两参数 `noalias`（codegen 改动后）；无 restrict 时不带 |
 | 10 | `-fno-builtin` | 调 `memset` 的样例 | `GetLibFunc` 返回 `kUnknown`（函数属性 `nobuiltin`） |
 | 11 | libcall 匹配 | 名为 `memcpy` 的用户函数（internal） | 不匹配表（internal 用户函数优先）——`GetLibFunc` 对定义内链函数返回 kUnknown |

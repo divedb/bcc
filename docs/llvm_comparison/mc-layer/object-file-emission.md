@@ -453,8 +453,8 @@ linker 侧的 `A - P` 公式里，bcc 把 `-（size+trailing）` 折进 addend�
 
 ```sh
 # bcc（规划）
-cc_dump -mbackend=native -o out.o t.c       # 主路径：机器发射直接产 .o
-cc_dump -mbackend=native --emit-asm ...     # 调试路径：产 .s 后经 bcc-as
+bcc-cc1 -mbackend=native -o out.o t.c       # 主路径：机器发射直接产 .o
+bcc-cc1 -mbackend=native --emit-asm ...     # 调试路径：产 .s 后经 bcc-as
 bcc-as -o out.o in.s                        # 已实现（bin/bcc_as.cc:3-5）
 
 # LLVM 对照

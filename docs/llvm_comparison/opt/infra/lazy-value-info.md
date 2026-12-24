@@ -499,9 +499,9 @@ LLVM O2/O3（O1 无）；bcc 目标一致（`optimizer-architecture.md` §6.3）
 
 | 目的 | 命令 |
 |---|---|
-| 打印值信息 | `cc_dump -emit-ir -passes='function(print<lazy-value-info>)' x.c`（输出到 stderr） |
-| 打印谓词事实 | `cc_dump -emit-ir -passes='function(print<predicate-info>)' x.c` |
-| 消费者 | `cc_dump -emit-ir -O2 -disable-jump-threading x.c` 等由消费者文档定义 |
+| 打印值信息 | `bcc-cc1 -emit-ir -passes='function(print<lazy-value-info>)' x.c`（输出到 stderr） |
+| 打印谓词事实 | `bcc-cc1 -emit-ir -passes='function(print<predicate-info>)' x.c` |
+| 消费者 | `bcc-cc1 -emit-ir -O2 -disable-jump-threading x.c` 等由消费者文档定义 |
 
 本层属于"独立分析 + 两个独立 print pass"；没有 `-Xopt` 调节项（`PerPredRanges` 类开关
 不迁移——bcc 没有按谓词细分的区间求解）。

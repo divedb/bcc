@@ -54,7 +54,7 @@
 
 ### 1.4 实测输出（本文引用的全部真实数据）
 
-**(a) 真实 bcc `-O0` IR**（`cc_dump -emit-ir /tmp/optdoc/samples/alias_analysis.c` →
+**(a) 真实 bcc `-O0` IR**（`bcc-cc1 -emit-ir /tmp/optdoc/samples/alias_analysis.c` →
 `/tmp/optdoc/ir/alias_analysis.o0.ll` 节选，未改写）：
 
 ```llvm
@@ -571,10 +571,10 @@ O2+ 管线需要（bcc `default<O1>` 的 LICM 以普通 `loop(licm)` 出现，
 
 | 目的 | 命令 |
 |---|---|
-| 打印/校验 MemorySSA | `cc_dump -emit-ir -passes='function(mem2reg,print<memoryssa>)' x.c`（`print<memoryssa>` 换 `verify<memoryssa>` 即校验） |
-| AA 统计 / 别名集合 | `cc_dump -emit-ir -passes='function(mem2reg,aa-eval)' x.c`（换 `print<alias-sets>`） |
-| 依赖查询 | `cc_dump -emit-ir -passes='function(mem2reg,print<memdep>)' x.c`（新增 print pass） |
-| 逃逸统计 | `cc_dump -emit-ir -O2 -stats x.c` 中的 `capture-NumCaptured/NumNonCapturing` |
+| 打印/校验 MemorySSA | `bcc-cc1 -emit-ir -passes='function(mem2reg,print<memoryssa>)' x.c`（`print<memoryssa>` 换 `verify<memoryssa>` 即校验） |
+| AA 统计 / 别名集合 | `bcc-cc1 -emit-ir -passes='function(mem2reg,aa-eval)' x.c`（换 `print<alias-sets>`） |
+| 依赖查询 | `bcc-cc1 -emit-ir -passes='function(mem2reg,print<memdep>)' x.c`（新增 print pass） |
+| 逃逸统计 | `bcc-cc1 -emit-ir -O2 -stats x.c` 中的 `capture-NumCaptured/NumNonCapturing` |
 
 无 `-Xopt` 调节项（首版不暴露预算参数）；`print<...>` 属**观测 pass** 不进默认管线；
 分析**仅随消费者级别生效**。

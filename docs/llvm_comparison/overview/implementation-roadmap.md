@@ -55,7 +55,7 @@ M0 的 Step 0.1 use 链表/RAUW 已在该提交完成）。测试基线：gtest 
   [../opt/infra/ir-mutation-foundation.md](../opt/infra/ir-mutation-foundation.md)
   （测试 `tests/unittest/ir/use_list_test.cc` 7 例全绿，目标 `bcc_ir_test`）。
 - `IRVerifier`，检查不变量清单（见
-  [../opt/infra/ir-verifier.md](../opt/infra/ir-verifier.md)）；接入 `cc_dump`
+  [../opt/infra/ir-verifier.md](../opt/infra/ir-verifier.md)）；接入 `bcc-cc1`
   （codegen 之后）与未来每个 pass 的测试（`-verify-each`）。
 - 常量折叠核心（共享 folder）：整数恒等式 + cast 折叠，供 `IRBuilder` 使用
   （在 `-O0` 也折叠，同 LLVM 的 `ConstantFolder`），随后供各 pass 使用。语义与
@@ -94,7 +94,7 @@ M0 的 Step 0.1 use 链表/RAUW 已在该提交完成）。测试基线：gtest 
 （`PassBuilderPipelines.cpp`）。
 
 - `FunctionPassManager` + `FunctionAnalysisManager` + pass 注册，接进
-  `cc_dump -O1`。机制设计见
+  `bcc-cc1 -O1`。机制设计见
   [../opt/infra/pass-manager.md](../opt/infra/pass-manager.md)。
 - `DominatorTreeAnalysis`（Cooper-Harvey-Kennedy 两循环迭代；失效时全量重算）。
   见 [../opt/infra/cfg-and-dominator-analysis.md](../opt/infra/cfg-and-dominator-analysis.md)。

@@ -42,9 +42,9 @@
 ### 1.2 bcc 汇编器在编译器中的位置
 
 ```
-cc_dump -emit-ir → .ll → llc -filetype=asm → .s ──┐
+bcc-cc1 -emit-ir → .ll → llc -filetype=asm → .s ──┐
                                                   ├→ bcc-as → .o → cc 链接
-（未来 M3：cc_dump -mbackend=native → .s 或直接 .o）┘
+（未来 M3：bcc-cc1 -mbackend=native → .s 或直接 .o）┘
 ```
 
 `as/` 目前只服务文本→ELF 这一段；M3 之后 `Encoder` 的编码机理被机器发射复用
@@ -444,7 +444,7 @@ EXPECT_EQ(RelocTypes(a.object), (std::vector<uint32_t>{4}));
 | 匹配失败质量 | 单条 "unknown or unsupported instruction"（`encoder.cc:851`） | 多候选重试 + 距离最近操作数报告（`X86AsmParser.cpp:4541` 起的候选循环） |
 | 统计 | 无（计数只有 `num_errors`） | `stats::Fixups`/`stats::RelaxationSteps`（`MCAssembler.cpp:149`/:1175）等 `-stats` 系列 |
 
-补强方向见 §3.3-3：接入编译管线后，`bcc-as` 的诊断出口要与 `cc_dump` 的
+补强方向见 §3.3-3：接入编译管线后，`bcc-as` 的诊断出口要与 `bcc-cc1` 的
 `DiagnosticsEngine` 风格统一（同样的 `file:line:col` 格式已在
 `diagnostic.hh:37-38`，缺的是严重级别与退出码的统一约定）。
 
@@ -461,7 +461,7 @@ EXPECT_EQ(RelocTypes(a.object), (std::vector<uint32_t>{4}));
 | C2 addend 金用例组（§3.3-5） | — | `assembler_test.cc` 新增 10 例（trailing×pcrel×符号组合） | 与 `llvm-mc -filetype=obj` + `llvm-readelf -r` 逐字段一致 |
 | C3 `.cfi` 忽略行为显式化（§3.3-1） | — | 忽略列表断言用例 + 决策记录进 M3 文档 | 含 `.cfi_startproc/.cfi_endproc/.cfi_def_cfa` 的输入汇编通过且无 eh_frame；异常语义决策记录在案 |
 | C4 `--filetype=asm` 回显（§3.3-4，可选） | — | `bin/bcc_as.cc` 选项 | `bcc-as --filetype=asm a.s` 输出经 `llvm-mc` 再汇编字节不变 |
-| C5 诊断分级统一（§3.3-3，可选） | C1 | `AsmDiag` 严重级别 + note | 与 `cc_dump` 退出码约定一致；多错误一次报全 |
+| C5 诊断分级统一（§3.3-3，可选） | C1 | `AsmDiag` 严重级别 + note | 与 `bcc-cc1` 退出码约定一致；多错误一次报全 |
 
 完成定义：C1–C3 完成即满足 M3"复用 `as/` 发射"的前置条件（`encoder.cc` 编码层、
 `mccontext.cc` 收缩层、`elf_writer.cc` 写出层三件套不再有已知语义空洞）；C4/C5

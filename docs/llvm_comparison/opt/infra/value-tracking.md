@@ -555,9 +555,9 @@ opt -S -passes='function(mem2reg,bdce)' a.ll
 
 | 目的 | 命令 |
 |---|---|
-| 打印位级活跃性 | `cc_dump -emit-ir -passes='function(mem2reg,print<demanded-bits>)' x.c` |
-| 打印 KnownBits（bcc 扩展） | `cc_dump -emit-ir -passes='function(mem2reg,print<known-bits>)' x.c` |
-| 观察 BDCE 效果 | `cc_dump -emit-ir -passes='function(mem2reg,bdce)' -stats x.c` |
+| 打印位级活跃性 | `bcc-cc1 -emit-ir -passes='function(mem2reg,print<demanded-bits>)' x.c` |
+| 打印 KnownBits（bcc 扩展） | `bcc-cc1 -emit-ir -passes='function(mem2reg,print<known-bits>)' x.c` |
+| 观察 BDCE 效果 | `bcc-cc1 -emit-ir -passes='function(mem2reg,bdce)' -stats x.c` |
 | 判定可推测性（观测） | 无独立 CLI；经 `licm` 的 `-pass-remarks-analysis=licm` 间接观察"不可提升原因" |
 
 `print<known-bits>` 属观测 pass（不进默认管线）；`demanded-bits` 分析仅随消费者级别生效。

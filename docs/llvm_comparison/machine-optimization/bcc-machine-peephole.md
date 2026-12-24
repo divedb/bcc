@@ -9,7 +9,7 @@
 > 逐条对应关系见 §2。路线图映射 M6（`../overview/implementation-roadmap.md`），优先级 P2。
 > 基线：LLVM = `/home/gc/llvm-project`（24.0.0git，本地构建 `build/bin/clang-24`；
 > 文件路径与行号逐条核实）；bcc = `main` 分支（5962468 之后），文中涉及的实现面
-> （`bin/cc_dump.cc`、`src/as/mccontext.cc`）均已对照当前仓库。
+> （`tools/bcc_cc1.cc`、`src/as/mccontext.cc`）均已对照当前仓库。
 >
 > | 项 | 内容 |
 > |---|---|
@@ -122,7 +122,7 @@ LLVM 没有"单一窥孔 pass"，而是一组以判据复杂度分层的改写�
 ### 3.1 现状分析
 
 - bcc 无机器层（`include/bcc/mi/` 不存在，B5/B0 均未实现），机器级一切委托外部 `llc`；
-  `-emit-ir` 的终点是 LLVM 语法文本（`bin/cc_dump.cc:87-95`）。
+  `-emit-ir` 的终点是 LLVM 语法文本（`tools/bcc_cc1.cc:87-95`）。
 - `src/as/`（已实现、未接入）是 x86-64 AT&T → ELF64 汇编器：`Encoder`/`MCContext`
   /`ElfWriter`。其中 `MCContext::RelaxBranches()`（`src/as/mccontext.cc:234`，逐段
   `RelaxSection` `:54`：识别 `0xE9` jmp 与 `0x0F 8x` jcc 的 rel32 形式并收缩 rel8，
@@ -332,7 +332,7 @@ R1 红线问题；PEI 帧标记指令照例免删（红线五，§3.3）。
 | `src/mi/peephole.cc` | 新增（规划） | 引擎实现 + 规则表 + 两个跨块/清理入口 | 实现 |
 | `src/mi/machine_optimization.cc` | 新增（规划） | `MachineOptimizationPass`（[post-ra-machine-passes.md](post-ra-machine-passes.md) §4）把窥孔/copy/合并三段串联 | 管线 |
 | `src/mi/CMakeLists.txt` | 修改（规划） | 新增源文件 | 构建 |
-| `bin/cc_dump.cc` | 修改（规划） | §6 选项接线 | 驱动 |
+| `tools/bcc_cc1.cc` | 修改（规划） | §6 选项接线 | 驱动 |
 | `tests/unittest/mi/peephole_test.cc` | 新增（规划） | 每规则 match/guard/rewrite 单测 | 验证 |
 | `tests/unittest/mi/peephole_rules_test.cc` | 新增（规划） | 红线负用例（§7 T5/T6） | 验证 |
 | `tests/regression/mi/peephole/<rule>/*.mir|.check` | 新增（规划） | 每规则目录：命中 + 不命中金文件 | 回归 |
@@ -343,7 +343,7 @@ R1 红线问题；PEI 帧标记指令照例免删（红线五，§3.3）。
 
 ## 6. 命令行选项（Command-Line Options）
 
-bcc 侧均为**规划名**（驱动为 `cc_dump`，机器管线随 native 后端启用）：
+bcc 侧均为**规划名**（驱动为 `bcc-cc1`，机器管线随 native 后端启用）：
 
 | 目的 | 命令（规划） |
 |---|---|
@@ -363,7 +363,7 @@ clang 侧 `-mllvm -tail-merge-size=1`（`llvm/test/CodeGen/X86/cfi-inserter-nore
 
 选项分层原则与中端一致（`../opt/infra/pipeline-builder-and-cli.md` 的 `-Xopt` 思路）：
 总开关管档位、`-mopt-peephole-rule=` 管单规则（调试/二分）、`-mopt-print-*` 与
-`-mopt-stats` 管观测。全部为规划名；在 native 后端（B1–B4）落地之前不进 `cc_dump`。
+`-mopt-stats` 管观测。全部为规划名；在 native 后端（B1–B4）落地之前不进 `bcc-cc1`。
 
 ## 7. 测试与验证方案（Testing & Verification）
 
@@ -391,7 +391,7 @@ way"）：R10（相邻保持）与 R11（尾部合并）属可选收益项，若
 统计量（`-mopt-stats`，命名与 LLVM 同类 STATISTIC 对齐）：
 
 ```text
-$ cc_dump -mbackend=native -O1 -mopt-stats samples/x.c 2>&1 >/dev/null | grep mopt
+$ bcc-cc1 -mbackend=native -O1 -mopt-stats samples/x.c 2>&1 >/dev/null | grep mopt
 mopt-RuleApplied[R1-mov-copy]        17    per-rule peephole hits
 mopt-RuleApplied[R3-cmp0-test]        6    per-rule peephole hits
 mopt-CopyEliminated                   17   redundant copies removed

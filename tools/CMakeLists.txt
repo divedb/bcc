@@ -1,32 +1,31 @@
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 bcc_cc_binary(
-  NAME token_dump
-  SRCS token_dump.cc
+  NAME bcc-lex
+  SRCS bcc_lex.cc
   DEPS bcc::lex
 )
 
 bcc_cc_binary(
-  NAME pp_dump
-  SRCS pp_dump.cc
+  NAME bcc-cpp
+  SRCS bcc_cpp.cc
   DEPS bcc::pp bcc::builtin_headers
 )
 
 bcc_cc_binary(
-  NAME cc_dump
-  SRCS cc_dump.cc
+  NAME bcc-cc1
+  SRCS bcc_cc1.cc
   DEPS bcc::parse bcc::codegen bcc::builtin_headers CLI11::CLI11
 )
 
 bcc_cc_binary(
-  NAME diag_demo
-  SRCS diag_demo.cc
+  NAME bcc-diag-demo
+  SRCS bcc_diag_demo.cc
   DEPS bcc::basic
 )
 
 bcc_cc_binary(
-  NAME bcc_as_tool
-  OUTPUT_NAME bcc-as
+  NAME bcc-as
   SRCS bcc_as.cc
   DEPS bcc::as CLI11::CLI11
 )

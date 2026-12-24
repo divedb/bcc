@@ -199,7 +199,7 @@ object-file-emission.md 的主题。
 
 bcc 今天的"机器码生成"是一条进程边界（`machine_codegen.md` §2）：
 
-- `cc_dump -emit-ir` 产出 LLVM IR 文本，**外部 `llc`** 负责 ISel 到 MC 发射的全部工作，
+- `bcc-cc1 -emit-ir` 产出 LLVM IR 文本，**外部 `llc`** 负责 ISel 到 MC 发射的全部工作，
   产出的 AT&T `.s` 再交给 `bcc-as`（`src/as/`）汇编成 `.o`；
 - `as/` 已经是一个 MC 形态的编码/对象层：`Encoder::Encode(mnemonic, ops, loc)`
   （`include/bcc/as/encoder.hh:28`）从解析后的 AT&T 操作数直接编码；
@@ -393,7 +393,7 @@ bool Encoder::EncodeMI(const mi::MachineInstr& mi, uint32_t pseudo_loc);
 | `src/mi/mi_asm_printer_text.cc`（或并入上一文件） | 新增 | AT&T 文本打印器（寄存器名反查 `src/as/register.cc:17-59`） |
 | `tests/unittest/mi/mi_asm_printer_test.cc` | 新增 | §7 的 golden 文本/金字节用例 |
 | `tests/unittest/mi/CMakeLists.txt` | 新增 | 接入 ctest |
-| `bin/cc_dump.cc` | 修改（M3 时）：`-mbackend=native --emit-obj/--emit-asm` | 驱动器接入（§6） |
+| `tools/bcc_cc1.cc` | 修改（M3 时）：`-mbackend=native --emit-obj/--emit-asm` | 驱动器接入（§6） |
 
 不修改：`src/as/` 的其余文件（`Parser`/`Lexer`/`ElfWriter` 不感知 MI）、前端与 IR。
 
@@ -405,10 +405,10 @@ bcc 侧（规划，随 M3 落地）：
 
 ```sh
 # 对象出口（M3 主路径）
-cc_dump -mbackend=native -o out.o t.c        # 内部：B0–B5 → EmitObject → bcc-as 的 ctx/ElfWriter
+bcc-cc1 -mbackend=native -o out.o t.c        # 内部：B0–B5 → EmitObject → bcc-as 的 ctx/ElfWriter
 # 文本出口（调试）
-cc_dump -mbackend=native --emit-asm -o out.s t.c
-cc_dump -mbackend=native --show-encoding ... # 文本行附 `# encoding: [..]` 注释（对照 LLVM ShowMCEncoding）
+bcc-cc1 -mbackend=native --emit-asm -o out.s t.c
+bcc-cc1 -mbackend=native --show-encoding ... # 文本行附 `# encoding: [..]` 注释（对照 LLVM ShowMCEncoding）
 # 现有独立汇编器（已实现，bin/bcc_as.cc:3）
 bcc-as [-o out.o] [in.s]
 ```
@@ -473,6 +473,6 @@ llvm-mc --show-encoding     # 文本流 + 编码注释（llvm/tools/llvm-mc/llvm
 | A4 常量池/CPI 符号 + kGlobal→符号/RelType 映射 | A3 | EmitObject 步骤 4 | `.rodata` 引用差分与 `llvm-mc` 对照一致 |
 | A5 全覆盖助记符表（对照 B0 指令表逐条） | A2 | 映射表完备 | 表中每条 MI 有 金字节 用例 |
 | A6 差分与统计 | A4 | 差分脚本 + 发射统计 | 语料上指令类差分无"语义级"差异；统计可稳定输出 |
-| A7 驱动器接入 `-mbackend=native`（M3 收口） | A6 | `cc_dump.cc` 变更 | 语料可执行走原生路径，行为与 `llc` 路径零差异（`machine_codegen.md` §6 成功标准） |
+| A7 驱动器接入 `-mbackend=native`（M3 收口） | A6 | `bcc_cc1.cc` 变更 | 语料可执行走原生路径，行为与 `llc` 路径零差异（`machine_codegen.md` §6 成功标准） |
 
 完成定义：A1–A5 全绿且 643+ 既有 gtest 不回归；`.s`/`.o` 双出口对全部语料可用。

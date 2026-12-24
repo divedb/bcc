@@ -19,13 +19,13 @@
 
 ### 1.1 现状
 
-bcc 目前的编译流程（`bin/cc_dump.cc:72-97`）是：
+bcc 目前的编译流程（`tools/bcc_cc1.cc:72-97`）是：
 
 ```
 Preprocessor → Parser → Sema → CodeGenModule::EmitTranslationUnit() → IRPrinter::Print()
 ```
 
-`cc_dump -emit-ir` 打印出的文本是**合法的 LLVM IR**（`include/bcc/ir/ir_printer.hh:11-14`），
+`bcc-cc1 -emit-ir` 打印出的文本是**合法的 LLVM IR**（`include/bcc/ir/ir_printer.hh:11-14`），
 但 IR 只是“写出来”的，没有任何变换能力：`ir.md` §1.4 明确记录了“IR 没有优化器，
 值不跟踪使用者”。优化器就是插在 `EmitTranslationUnit()` 与 `IRPrinter::Print()` 之间的
 一层：输入 `ir::Module`，输出语义等价、更高效的 `ir::Module`。
@@ -139,11 +139,11 @@ default<O2>:
 ```
 bcc_support → bcc_basic → bcc_lex → bcc_pp → bcc_ast → bcc_sema → bcc_parse
 bcc_ir（无依赖）→ bcc_codegen（bcc_ast + bcc_ir）
-cc_dump = bcc_parse + bcc_codegen + bcc_builtin_headers      (CMakeLists.txt:27-29)
+bcc-cc1 = bcc_parse + bcc_codegen + bcc_builtin_headers      (CMakeLists.txt:27-29)
 ```
 
 - 不存在 `bcc_opt` 库、`include/bcc/opt/`、`src/opt/`、`tests/unittest/opt/`。
-- `cc_dump` 的参数解析是 `bin/cc_dump.cc:38-51` 的字符串比较循环，没有选项注册表。
+- `bcc-cc1` 的参数解析是 `tools/bcc_cc1.cc:38-51` 的字符串比较循环，没有选项注册表。
 
 ### 3.2 IR 层能力现状（设计前必须知道的全部事实）
 
@@ -216,14 +216,14 @@ tests/regression/opt/                 # FileCheck-lite 风格的 IR 回归测试
 
 - `bcc_ir` 不依赖任何其他 bcc 库（保持现状）。Verifier 返回字符串列表而非走
   `DiagnosticsEngine`，以免 `bcc_ir` 依赖 `bcc_basic`。
-- `bcc_opt` 只依赖 `bcc_ir`。remark 通过 `RemarkSink` 接口外抛，由 `cc_dump` 适配为文本/YAML。
+- `bcc_opt` 只依赖 `bcc_ir`。remark 通过 `RemarkSink` 接口外抛，由 `bcc-cc1` 适配为文本/YAML。
 - 优化器**不读取 AST**：所有需要 C 语义的决定（有无符号、类型宽度、volatile）必须在
   codegen 阶段落到 IR 上（见 `ir-extensions-roadmap.md`）。
 
 ### 4.2 驱动流程
 
 ```
-cc_dump -emit-ir [-O<lvl>] [-passes=<text>] [观测选项] [优化选项] file.c
+bcc-cc1 -emit-ir [-O<lvl>] [-passes=<text>] [观测选项] [优化选项] file.c
   │
   ├─ Parse → Sema → CodeGenModule::EmitTranslationUnit()      （现有，不变）
   ├─ [若 -O≠O0 或给出 -passes] 优化器驱动（新增 bin/opt_driver.hh）：

@@ -69,7 +69,7 @@
 
 ### 1.3 优化前后 IR 对比
 
-**(a) 优化前：真实 bcc `-O0` 输出**（`cc_dump -emit-ir /tmp/optdoc/samples/dce_local.c`，
+**(a) 优化前：真实 bcc `-O0` 输出**（`bcc-cc1 -emit-ir /tmp/optdoc/samples/dce_local.c`，
 源码：`int f(int a){ int t=a*3; int u=t+7; a+1; a*2; int x=5; x=u; return a; }`）：
 
 ```llvm
@@ -625,7 +625,7 @@ clang 没有控制 dce 的独立开关；死指令在 `-O1+` 管线里由 instco
 | `-O0` | 不运行 | 不进入优化器（架构总览 §6.1） |
 | `-O1/-O2/-O3` | 不在管线（实测 0 次） | O1：含一个显式 `dce`（架构总览 §6.2，`pipeline.cc` 落地）；O2/O3：不含（`adce` 接管） |
 | `-Os`/`-Oz` | 同 O2（属性驱动） | 同 O2 |
-| 复现命令 | `for f in O0 O1 O2 O3; do grep -o '\bdce\b' /tmp/optdoc/pipelines/$f.txt \| wc -l; done` → 全 0 | `cc_dump -emit-ir -O1 -print-pipeline-passes x.c` → 文本含 `dce`（M4 落地后） |
+| 复现命令 | `for f in O0 O1 O2 O3; do grep -o '\bdce\b' /tmp/optdoc/pipelines/$f.txt \| wc -l; done` → 全 0 | `bcc-cc1 -emit-ir -O1 -print-pipeline-passes x.c` → 文本含 `dce`（M4 落地后） |
 
 归属类型：**独立 pass**（可 `-passes=dce` 单独运行）；在 bcc 目标管线中"仅随级别生效"
 （O1），可被 `-disable-dce` 剔除。
@@ -634,13 +634,13 @@ clang 没有控制 dce 的独立开关；死指令在 `-O1+` 管线里由 instco
 
 | 目的 | 命令 |
 |---|---|
-| 单独运行 | `cc_dump -emit-ir -passes=dce t.c` |
-| 先提升再清死链（推荐路径） | `cc_dump -emit-ir -passes='function(mem2reg,dce)' t.c` |
-| 默认管线 | `cc_dump -emit-ir -O1 t.c`（O1 函数化简管线含 `dce`） |
-| 禁用 | `cc_dump -emit-ir -O1 -disable-dce t.c` |
-| R1 解除后放开 load 删除 | `cc_dump -emit-ir -O1 -Xopt -dce-allow-load-removal=true t.c`（选项默认 false，见下） |
-| 查看统计 | `cc_dump -emit-ir -passes=dce -stats t.c 2>&1 >/dev/null \| grep dce` |
-| 看删了什么 | `cc_dump -emit-ir -passes=dce -print-before=dce -print-after=dce t.c` |
+| 单独运行 | `bcc-cc1 -emit-ir -passes=dce t.c` |
+| 先提升再清死链（推荐路径） | `bcc-cc1 -emit-ir -passes='function(mem2reg,dce)' t.c` |
+| 默认管线 | `bcc-cc1 -emit-ir -O1 t.c`（O1 函数化简管线含 `dce`） |
+| 禁用 | `bcc-cc1 -emit-ir -O1 -disable-dce t.c` |
+| R1 解除后放开 load 删除 | `bcc-cc1 -emit-ir -O1 -Xopt -dce-allow-load-removal=true t.c`（选项默认 false，见下） |
+| 查看统计 | `bcc-cc1 -emit-ir -passes=dce -stats t.c 2>&1 >/dev/null \| grep dce` |
+| 看删了什么 | `bcc-cc1 -emit-ir -passes=dce -print-before=dce -print-after=dce t.c` |
 
 调节选项（`-Xopt` 注册表，`pipeline-builder-and-cli.md` §4.2 的 `cl::BoolOpt`）：
 
@@ -782,15 +782,15 @@ remark-analysis: dce: function 'f': 2 stores and 2 loads kept (memory effects ar
 **命令与预期输出**（数值为目标形态示例，格式即验收标准）：
 
 ```sh
-$ cc_dump -emit-ir -passes=dce -stats samples/dce_local.c 2>&1 >/dev/null | grep -E 'dce|InstrDelta'
+$ bcc-cc1 -emit-ir -passes=dce -stats samples/dce_local.c 2>&1 >/dev/null | grep -E 'dce|InstrDelta'
 dce-DCEEliminated   2     Number of insts removed
 dce      InstrDelta  -2   (before 27, after 25)
 
-$ cc_dump -emit-ir -passes=dce -pass-remarks-analysis=dce samples/dce_local.c 2>&1 >/dev/null
+$ bcc-cc1 -emit-ir -passes=dce -pass-remarks-analysis=dce samples/dce_local.c 2>&1 >/dev/null
 remark-analysis: dce: function 'f': 2 stores and 2 loads kept (memory effects are
                  not removable by dce; see dse for dead stores)
 
-$ cc_dump -emit-ir -passes=dce -print-before=dce -print-after=dce samples/dce_local.c 2>dump.txt >/dev/null
+$ bcc-cc1 -emit-ir -passes=dce -print-before=dce -print-after=dce samples/dce_local.c 2>dump.txt >/dev/null
 $ head -1 dump.txt
 ; *** IR Dump Before dce on f ***
 ```
