@@ -97,6 +97,18 @@ QualType Sema::ConvertDeclSpecToType(const DeclSpec& ds) {
       result = ctx_.GetTagType(tag);
       break;
     }
+    case TST::kAtomic: {
+      reject_sign("_Atomic");
+      reject_width("_Atomic");
+      result = ds.GetAtomicType();
+      if (result.IsNull()) return {};
+      if (!result.GetCanonical().GetQualifiers().IsEmpty()) {
+        Diag(loc, diag::err_atomic_type) << result.GetAsString();
+        return {};
+      }
+      result = result.WithQualifiers(Qualifiers(Qualifiers::kAtomic));
+      break;
+    }
     case TST::kTypedefName: {
       reject_sign(ds.GetTypedefDecl() ? ds.GetTypedefDecl()->GetName()
                                       : "type");
@@ -111,6 +123,12 @@ QualType Sema::ConvertDeclSpecToType(const DeclSpec& ds) {
 
   if (ds.GetTypeQuals() != 0) {
     result = result.WithQualifiers(Qualifiers(ds.GetTypeQuals()));
+  }
+  if (result.GetCanonical().HasAtomic() &&
+      (!result->IsScalarType() || !result->IsCompleteType() ||
+       ctx_.GetTypeSize(result) > 8)) {
+    Diag(loc, diag::err_atomic_type) << result.GetAsString();
+    return {};
   }
   return result;
 }

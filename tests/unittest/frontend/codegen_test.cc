@@ -33,6 +33,56 @@ class CodeGenTest : public FrontendTest {
   std::unique_ptr<ir::Module> module_;
 };
 
+TEST_F(CodeGenTest, AtomicOperatorsUseSequentialConsistency) {
+  const auto ir = EmitIR(R"(
+    volatile _Atomic int counter;
+    _Atomic(int) x;
+    int f(int *p) {
+      counter = *p;
+      int a = ++counter;
+      x ^= a;
+      x *= 3;
+      return counter + x;
+    }
+  )");
+  EXPECT_TRUE(Contains(ir, "store atomic volatile i32"));
+  EXPECT_TRUE(Contains(ir, "load atomic volatile i32, ptr @counter seq_cst"));
+  EXPECT_TRUE(
+      Contains(ir, "atomicrmw volatile add ptr @counter, i32 1 seq_cst"));
+  EXPECT_TRUE(Contains(ir, "atomicrmw xor ptr @x"));
+  EXPECT_TRUE(Contains(ir, "cmpxchg ptr @x"));
+  EXPECT_TRUE(Contains(ir, "extractvalue { i32, i1 }"));
+  EXPECT_FALSE(Contains(ir, "load i32, ptr @counter"));
+  EXPECT_TRUE(ir::VerifyModule(*module_).empty());
+}
+
+TEST_F(CodeGenTest, AtomicExplicitOrdersAndFences) {
+  const auto ir = EmitIR(R"(
+    #include <stdatomic.h>
+    atomic_int x;
+    int f(int *expected, memory_order order) {
+      atomic_store_explicit(&x, 7, memory_order_release);
+      atomic_fetch_or_explicit(&x, 2, memory_order_relaxed);
+      atomic_thread_fence(memory_order_acq_rel);
+      atomic_signal_fence(memory_order_acquire);
+      atomic_thread_fence(memory_order_relaxed);
+      atomic_compare_exchange_weak_explicit(&x, expected, 9,
+          memory_order_acq_rel, memory_order_acquire);
+      return atomic_load_explicit(&x, memory_order_consume) +
+             atomic_load_explicit(&x, order);
+    }
+  )");
+  EXPECT_TRUE(Contains(ir, "store atomic i32 7, ptr @x release"));
+  EXPECT_TRUE(Contains(ir, "atomicrmw or ptr @x, i32 2 monotonic"));
+  EXPECT_TRUE(Contains(ir, "load atomic i32, ptr @x acquire"));
+  EXPECT_TRUE(Contains(ir, "load atomic i32, ptr @x seq_cst"));
+  EXPECT_TRUE(Contains(ir, "fence acq_rel"));
+  EXPECT_TRUE(Contains(ir, R"(fence syncscope("singlethread") acquire)"));
+  EXPECT_FALSE(Contains(ir, "fence monotonic"));
+  EXPECT_TRUE(Contains(ir, "cmpxchg weak ptr @x"));
+  EXPECT_TRUE(Contains(ir, "i32 9 acq_rel acquire"));
+  EXPECT_TRUE(ir::VerifyModule(*module_).empty());
+}
 TEST_F(CodeGenTest, LongDoubleConstantsAndCasts) {
   const auto ir = EmitIR(R"(
     #include <float.h>

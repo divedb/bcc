@@ -44,6 +44,7 @@ class DeclSpec {
     kUnion,
     kEnum,
     kTypedefName,
+    kAtomic,
   };
 
   //===--------------------------------------------------------------------===//
@@ -64,6 +65,9 @@ class DeclSpec {
 
   /// For TST kStruct/kUnion/kEnum: the tag declaration.
   void SetTagDecl(TagDecl* tag) { tag_decl_ = tag; }
+  /// The type-name inside _Atomic(T).
+  void SetAtomicType(QualType type) { atomic_type_ = type; }
+  QualType GetAtomicType() const { return atomic_type_; }
   /// For TST kTypedefName: the typedef being referenced.
   void SetTypedefDecl(TypedefDecl* td) { typedef_decl_ = td; }
 
@@ -116,6 +120,7 @@ class DeclSpec {
   bool is_noreturn_ = false;
 
   TagDecl* tag_decl_ = nullptr;
+  QualType atomic_type_;
   TypedefDecl* typedef_decl_ = nullptr;
 
   SourceLocation begin_loc_;

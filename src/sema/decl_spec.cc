@@ -45,6 +45,8 @@ std::string_view DeclSpec::GetSpecifierName(TST t) noexcept {
     case TST::kStruct: return "struct";
     case TST::kUnion: return "union";
     case TST::kEnum: return "enum";
+    case TST::kAtomic:
+      return "_Atomic";
     case TST::kTypedefName: return "type-name";
   }
   return "";

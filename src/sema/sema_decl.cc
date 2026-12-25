@@ -487,6 +487,11 @@ FieldDecl* Sema::ActOnField(Scope* s, RecordDecl* record, Declarator& d,
 
   unsigned width_value = 0;
   if (bitfield_width) {
+    if (type.GetCanonical().HasAtomic()) {
+      Diag(loc, diag::err_atomic_operation)
+          << "atomic bit-fields are unsupported";
+      return nullptr;
+    }
     std::string_view field_name =
         name ? name->GetName() : std::string_view("<anonymous>");
     if (!type->IsIntegerType()) {

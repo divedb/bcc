@@ -48,6 +48,26 @@ class VerifierTest : public ::testing::Test {
   }
 };
 
+TEST_F(VerifierTest, AtomicRejectsInvalidOrderingAndTypes) {
+  using O = AtomicOrdering;
+  auto* f = MakeFunction("atomic", ctx_.GetVoidType());
+  auto b = MakeBuilder(AddBlock(f, "entry"));
+  auto* p = b.CreateAlloca(ctx_.GetInt32Type(), 4, "slot");
+  b.CreateLoad(ctx_.GetInt32Type(), p, 4)->SetOrdering(O::kRelease);
+  b.CreateStore(ctx_.GetInt32(1), p, 4)->SetOrdering(O::kAcquire);
+  b.CreateFence(O::kMonotonic);
+  b.CreateAtomicCmpXchg(p, ctx_.GetInt32(1), ctx_.GetInt32(2),
+                        O::kSequentiallyConsistent, O::kRelease, 4);
+  b.CreateAtomicRMW(AtomicRMWOp::kAdd, p, ctx_.GetNullPtr(), O::kMonotonic, 8);
+  b.CreateRetVoid();
+  auto errors = VerifyModule(module_);
+  ASSERT_EQ(errors.size(), 5u);
+  EXPECT_TRUE(Contains(errors[0], "atomic load"));
+  EXPECT_TRUE(Contains(errors[1], "atomic store"));
+  EXPECT_TRUE(Contains(errors[2], "fence"));
+  EXPECT_TRUE(Contains(errors[3], "cmpxchg"));
+  EXPECT_TRUE(Contains(errors[4], "atomicrmw"));
+}
 TEST_F(VerifierTest, X87CastDirection) {
   const auto* fp80 = ctx_.GetX86FP80Type();
   auto* f = MakeFunction("casts", ctx_.GetVoidType());

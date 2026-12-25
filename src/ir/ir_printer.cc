@@ -235,16 +235,52 @@ void IRPrinter::PrintInstruction(const Instruction& inst) {
     }
     case Opcode::kLoad: {
       const auto& l = *inst.As<LoadInst>();
-      os_ << (l.IsVolatile() ? "load volatile " : "load ")
-          << TypeStr(l.GetType()) << ", " << TypedRef(l.GetPointer())
-          << ", align " << l.GetAlign();
+      os_ << "load " << (l.IsAtomic() ? "atomic " : "")
+          << (l.IsVolatile() ? "volatile " : "") << TypeStr(l.GetType()) << ", "
+          << TypedRef(l.GetPointer());
+      if (l.IsAtomic()) os_ << " " << GetOrderingName(l.GetOrdering());
+      os_ << ", align " << l.GetAlign();
       return;
     }
     case Opcode::kStore: {
       const auto& s = *inst.As<StoreInst>();
-      os_ << (s.IsVolatile() ? "store volatile " : "store ")
-          << TypedRef(s.GetValueOperand()) << ", " << TypedRef(s.GetPointer())
-          << ", align " << s.GetAlign();
+      os_ << "store " << (s.IsAtomic() ? "atomic " : "")
+          << (s.IsVolatile() ? "volatile " : "")
+          << TypedRef(s.GetValueOperand()) << ", " << TypedRef(s.GetPointer());
+      if (s.IsAtomic()) os_ << " " << GetOrderingName(s.GetOrdering());
+      os_ << ", align " << s.GetAlign();
+      return;
+    }
+    case Opcode::kAtomicRMW: {
+      const auto& a = *inst.As<AtomicRMWInst>();
+      os_ << "atomicrmw " << (a.IsVolatile() ? "volatile " : "")
+          << GetAtomicRMWName(a.GetOperation()) << " "
+          << TypedRef(a.GetOperand(0)) << ", " << TypedRef(a.GetOperand(1))
+          << " " << GetOrderingName(a.GetOrdering()) << ", align "
+          << a.GetAlign();
+      return;
+    }
+    case Opcode::kCmpXchg: {
+      const auto& c = *inst.As<AtomicCmpXchgInst>();
+      os_ << "cmpxchg " << (c.IsWeak() ? "weak " : "")
+          << (c.IsVolatile() ? "volatile " : "") << TypedRef(c.GetOperand(0))
+          << ", " << TypedRef(c.GetOperand(1)) << ", "
+          << TypedRef(c.GetOperand(2)) << " "
+          << GetOrderingName(c.GetSuccessOrdering()) << " "
+          << GetOrderingName(c.GetFailureOrdering()) << ", align "
+          << c.GetAlign();
+      return;
+    }
+    case Opcode::kFence: {
+      const auto& fence = *inst.As<FenceInst>();
+      os_ << "fence "
+          << (fence.IsSingleThread() ? "syncscope(\"singlethread\") " : "")
+          << GetOrderingName(fence.GetOrdering());
+      return;
+    }
+    case Opcode::kExtractValue: {
+      os_ << "extractvalue " << TypedRef(inst.GetOperand(0)) << ", "
+          << inst.As<ExtractValueInst>()->GetIndex();
       return;
     }
     case Opcode::kGEP: {
@@ -366,7 +402,16 @@ std::string IRPrinter::TypeStr(const Type* t) {
       return "[" + std::to_string(at->GetNumElements()) + " x " +
              TypeStr(at->GetElementType()) + "]";
     }
-    case TypeKind::kStruct: return "%" + t->As<StructType>()->GetName();
+    case TypeKind::kStruct: {
+      const auto* st = t->As<StructType>();
+      if (!st->GetName().empty()) return "%" + st->GetName();
+      std::string fields = "{ ";
+      for (auto* field : st->GetFields()) {
+        if (fields.size() > 2) fields += ", ";
+        fields += TypeStr(field);
+      }
+      return fields + " }";
+    }
     case TypeKind::kFunction: {
       const auto* ft = t->As<FunctionType>();
       std::string s = TypeStr(ft->GetReturnType()) + " (";

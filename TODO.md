@@ -112,20 +112,25 @@ IR 使用 `x86_fp80`，对象大小和自然对齐均为 16 字节。字面量�
 **宿主限制** 当前编译器使用小端原生 x87 `long double` 解析和计算常量。
 若要在其他浮点格式的宿主上交叉编译，需补齐与宿主无关的扩展精度运算。
 
-## P0 — 静默生成错误代码
+### 2. `_Atomic` 与 `<stdatomic.h>`（已支持无锁标量）
 
-### 2. `_Atomic`(无 atomic 指令族)
+支持 `_Atomic int`、`_Atomic(T)` 和 `int * _Atomic`。当前 x86-64 SysV
+目标支持自然对齐的 1、2、4、8 字节整数、指针、`float` 和 `double`。
 
-`Qualifiers::kAtomic` 位已存在,IR 无对应物;多线程语义静默降错。
-`stdatomic.h` 也不在内建头列表(`lib/Headers/` 只有 9 个 freestanding 头)。
+- 普通原子读写默认使用 `seq_cst`，保留独立的 `volatile` 标志。
+  初始化未发布的对象时，`atomic_init` 直接写入初值。
+- 整数与指针加减等操作使用 `atomicrmw`，指针步长按元素大小缩放。
+  乘除、移位和浮点复合更新使用 `cmpxchg` 重试，右侧表达式只求值一次。
+- 内建头支持显式内存序、强弱比较交换、`atomic_flag`、线程栅栏和信号栅栏。
+  `consume` 按 `acquire` 实现。运行时内存序表达式保留求值，按
+  `seq_cst` 保守实现。常量内存序不合法时由 Sema 报错。
+- 测试见 `CodeGenTest.Atomic*`、`SemaTest.Atomic*`、
+  `VerifierTest.AtomicRejectsInvalidOrderingAndTypes` 和
+  `AbiParamAttrTest.AtomicOperationsMatchSystemCompiler`。
 
-- **clang**:`load atomic i32, ..., align 4, seq_cst` / `store atomic` /
-  `atomicrmw add ptr, seq_cst` / `fence seq_cst`;CAS 走 `cmpxchg`
-- **bcc 实测**:`_Atomic int` 按普通 `load`/`store` 降级(头文件缺失,
-  手写 `_Atomic int *p` 参数形式可 parse、静默降级)
-- 需要:load/store 的 atomic + memory-order 标志;`atomicrmw`(11 种 op)、
-  `cmpxchg`、`fence` 三条指令;内建 `stdatomic.h`
-- 合规捷径:预定义 `__STDC_NO_ATOMICS__=1` 把它变诚实拒绝
+**待补齐** 聚合原子对象、`long double` 和 packed 原子成员目前会报错。
+后续需要为非无锁对象确定布局、对齐及运行库调用方式，并据此扩展
+`atomic_is_lock_free`。原子位域也会报错。
 
 ---
 
@@ -292,21 +297,19 @@ definition 已由两遍 emit 解决,`common` 非必需 → 低优先级。
 
 ## 建议实施顺序
 
-1. **P0** 补齐原子访存、读改写、栅栏和 `stdatomic.h`。在实现前诊断不支持的原子访问。
-2. **崩溃 C1–C3** 排查预处理器的 pragma 崩溃。
-3. **P1** 建立 intrinsic 声明机制，供变参和动态栈分配复用。
-4. **P1** 补齐 `_Thread_local` 和 TLS 全局变量属性。
-5. **P1** 实现动态 alloca、作用域栈恢复和 VLA。
-6. **P1** 实现变参内建和聚合变参 ABI。
-7. **P1** 支持非零位域静态初始化和 `_Complex`。
+1. **崩溃 C1–C3** 排查预处理器的 pragma 崩溃。
+2. **P1** 建立 intrinsic 声明机制，供变参和动态栈分配复用。
+3. **P1** 补齐 `_Thread_local` 和 TLS 全局变量属性。
+4. **P1** 实现动态 alloca、作用域栈恢复和 VLA。
+5. **P1** 实现变参内建和聚合变参 ABI。
+6. **P1** 支持非零位域静态初始化和 `_Complex`。
+7. **P1** 为非无锁原子对象补齐运行库支持。
 8. **P2** 修正 C inline 链接语义，补齐其余函数和参数属性。
 
-## 标准合规捷径(C11 允许的"诚实拒绝")
+## 条件特性声明
 
-在修完前可预定义:`__STDC_NO_ATOMICS__=1`、`__STDC_NO_VLA__=1`、
-`__STDC_NO_COMPLEX__=1`(以及 C23 的 `__STDC_NO_VLA__` 语义同)。
-当前内置头(`lib/Headers/`)已覆盖全部 9 个 C11 freestanding 头,
-缺 hosted 的 `stdatomic.h`。
+VLA 和复数支持尚未完成，可通过 `__STDC_NO_VLA__` 和
+`__STDC_NO_COMPLEX__` 声明限制。内建头已包含 `<stdatomic.h>`，支持范围见 §2。
 
 ## 测试环境备忘(2026-12-19)
 

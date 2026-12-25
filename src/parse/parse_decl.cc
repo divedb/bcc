@@ -290,7 +290,7 @@ std::optional<uint64_t> Parser::EvalGnuAlignArg(const ParsedGnuAttr& attr) {
   return n;
 }
 
-void Parser::CheckGnuPackedBitFields(RecordDecl* record, SourceLocation loc) {
+void Parser::CheckGnuPackedFields(RecordDecl* record, SourceLocation loc) {
   // GCC packs bit-fields across allocation-unit boundaries inside packed
   // records — a layout rule bcc does not model. Refuse instead of
   // mis-laying-out (docs/design/attribute.md phase 1 scope).
@@ -305,6 +305,24 @@ void Parser::CheckGnuPackedBitFields(RecordDecl* record, SourceLocation loc) {
     }
   }
   if (!any_packed) return;
+  // An under-aligned atomic cannot use the target's lock-free operations.
+  auto contains_atomic = [](auto&& self, QualType t) -> bool {
+    if (t.GetCanonical().HasAtomic()) return true;
+    if (t->IsArrayType()) return self(self, t->GetArrayElementType());
+    if (auto* rt = t->AsCanonical<RecordType>()) {
+      for (const auto* sub : rt->GetDecl()->GetFields())
+        if (self(self, sub->GetType())) return true;
+    }
+    return false;
+  };
+  for (const auto* field : record->GetFields()) {
+    if ((field->IsPacked() || record->IsPacked()) &&
+        contains_atomic(contains_atomic, field->GetType())) {
+      Diag(field->GetLocation(), diag::err_atomic_operation)
+          << "packed atomic members are unsupported";
+      return;
+    }
+  }
   for (const FieldDecl* fd : record->GetFields()) {
     if (fd->IsBitField()) {
       Diag(loc, diag::err_codegen_cannot_compile)
@@ -427,9 +445,23 @@ void Parser::ParseDeclarationSpecifiers(DeclSpec& ds) {
       case TokenKind::kRestrict:
         ds.SetTypeQual(Qualifiers::kRestrict, loc);
         break;
-      case TokenKind::kAtomic:
-        ds.SetTypeQual(Qualifiers::kAtomic, loc);
-        break;
+      case TokenKind::kAtomic: {
+        ConsumeToken();
+        if (!TokIs(TokenKind::kLParen)) {
+          ds.SetTypeQual(Qualifiers::kAtomic, loc);
+          continue;
+        }
+        BalancedDelimiterTracker parens(*this, TokenKind::kLParen);
+        parens.ConsumeOpen();
+        QualType type = ParseTypeName();
+        parens.ConsumeClose();
+        if (!ds.SetTypeSpecType(TST::kAtomic, loc, prev)) {
+          report(loc, "_Atomic", prev);
+        } else {
+          ds.SetAtomicType(type);
+        }
+        continue;
+      }
 
       // _Alignas ( type-name | constant-expression ): parsed and ignored.
       case TokenKind::kAlignas: {
@@ -585,8 +617,8 @@ void Parser::ParseStructUnionSpecifier(DeclSpec& ds, SourceLocation kw_loc,
     braces.ConsumeOpen();
     ParseStructDeclarationList(tag->As<RecordDecl>(), sema_.GetCurScope());
     braces.ConsumeClose();
-    CheckGnuPackedBitFields(tag->As<RecordDecl>(), kw_loc);
     sema_.ActOnTagFinishDefinition(tag, braces.GetCloseLocation());
+    CheckGnuPackedFields(tag->As<RecordDecl>(), kw_loc);
   }
 
   std::string_view prev;
@@ -810,7 +842,7 @@ std::vector<Decl*> Parser::ParseDeclGroup(DeclSpec& ds,
       GnuLayoutAttrs lattrs = MaybeParseLayoutGNUAttributes();
       if (lattrs.packed) rd->SetPacked();
       if (lattrs.align != 0) rd->SetAlignOverride(lattrs.align);
-      CheckGnuPackedBitFields(rd, rd->GetLocation());
+      CheckGnuPackedFields(rd, rd->GetLocation());
     } else {
       dattrs.Merge(MaybeParseDeclGNUAttributes());
     }

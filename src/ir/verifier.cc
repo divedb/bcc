@@ -146,6 +146,12 @@ class Verifier {
   void CheckInstruction(const Function& f, const BasicBlock& bb,
                         const Instruction& inst) {
     switch (inst.GetOpcode()) {
+      case Opcode::kAtomicRMW:
+      case Opcode::kCmpXchg:
+      case Opcode::kFence:
+      case Opcode::kExtractValue:
+        CheckAtomic(f, bb, inst);
+        break;
       case Opcode::kRet:
         CheckRet(f, bb, inst);
         break;
@@ -284,6 +290,14 @@ class Verifier {
         ok = src->IsInteger() && dst->IsFloatingPoint();
         if (!ok) Report(f, bb, std::string(name) + " requires an integer source and floating-point destination");
         break;
+      case Opcode::kBitCast: {
+        auto width = [&](const Type* t) {
+          return t->IsInteger() ? bits(t) : t->GetFPBitWidth();
+        };
+        if (!width(src) || width(src) != width(dst))
+          Report(f, bb, "bitcast requires equal-width scalar operands");
+        break;
+      }
       case Opcode::kPtrToInt:
         ok = src->IsPointer() && dst->IsInteger();
         if (!ok) Report(f, bb, "ptrtoint requires a pointer source and integer destination");
@@ -297,10 +311,77 @@ class Verifier {
     }
   }
 
+  void CheckAtomic(const Function& f, const BasicBlock& bb,
+                   const Instruction& inst) {
+    using Order = AtomicOrdering;
+    if (const auto* extract = inst.As<ExtractValueInst>()) {
+      auto* agg = inst.GetOperand(0)->GetType()->As<StructType>();
+      if (!agg || extract->GetIndex() >= agg->GetFields().size() ||
+          agg->GetFields()[extract->GetIndex()] != inst.GetType())
+        Report(f, bb, "invalid extractvalue index or result type");
+      return;
+    }
+    if (const auto* fence = inst.As<FenceInst>()) {
+      if (fence->GetOrdering() == Order::kNotAtomic ||
+          fence->GetOrdering() == Order::kMonotonic)
+        Report(f, bb, "fence requires acquire, release, acq_rel or seq_cst");
+      return;
+    }
+    auto check = [&](const Type* type, uint64_t align, Order order) {
+      const auto* integer = type->As<IntegerType>();
+      if (!(type->IsPointer() || type->IsFloat() || type->IsDouble() ||
+            (integer && integer->GetBits() >= 8)))
+        Report(f, bb, "invalid atomic value type");
+      if (!align || (align & (align - 1)))
+        Report(f, bb, "atomic alignment must be a power of two");
+      if (order == Order::kNotAtomic)
+        Report(f, bb, "atomic instruction requires a memory order");
+    };
+    if (const auto* load = inst.As<LoadInst>()) {
+      check(load->GetType(), load->GetAlign(), load->GetOrdering());
+      if (load->GetOrdering() == Order::kRelease ||
+          load->GetOrdering() == Order::kAcquireRelease)
+        Report(f, bb, "atomic load cannot have release ordering");
+      return;
+    }
+    if (const auto* store = inst.As<StoreInst>()) {
+      check(store->GetValueOperand()->GetType(), store->GetAlign(),
+            store->GetOrdering());
+      if (store->GetOrdering() == Order::kAcquire ||
+          store->GetOrdering() == Order::kAcquireRelease)
+        Report(f, bb, "atomic store cannot have acquire ordering");
+      return;
+    }
+    if (!inst.GetOperand(0)->GetType()->IsPointer())
+      Report(f, bb, "atomic update requires a pointer");
+    const auto* type = inst.GetOperand(1)->GetType();
+    if (const auto* rmw = inst.As<AtomicRMWInst>()) {
+      check(type, rmw->GetAlign(), rmw->GetOrdering());
+      if (type != rmw->GetType() ||
+          (rmw->GetOperation() != AtomicRMWOp::kExchange && !type->IsInteger()))
+        Report(f, bb, "invalid atomicrmw operand type");
+      return;
+    }
+    const auto* cas = inst.As<AtomicCmpXchgInst>();
+    check(type, cas->GetAlign(), cas->GetSuccessOrdering());
+    const auto* result = cas->GetType()->As<StructType>();
+    if (!(type->IsInteger() || type->IsPointer()) ||
+        inst.GetOperand(2)->GetType() != type || !result ||
+        result->GetFields().size() != 2 || result->GetFields()[0] != type ||
+        !result->GetFields()[1]->IsInteger() ||
+        result->GetFields()[1]->As<IntegerType>()->GetBits() != 1)
+      Report(f, bb, "invalid cmpxchg value or result type");
+    auto failure = cas->GetFailureOrdering();
+    if (failure == Order::kNotAtomic || failure == Order::kRelease ||
+        failure == Order::kAcquireRelease)
+      Report(f, bb, "invalid cmpxchg failure ordering");
+  }
+
   // V5.
   void CheckMem(const Function& f, const BasicBlock& bb,
                 const Instruction& inst) {
     if (inst.GetOpcode() == Opcode::kLoad) {
+      if (inst.As<LoadInst>()->IsAtomic()) CheckAtomic(f, bb, inst);
       if (!inst.GetOperand(0)->GetType()->IsPointer()) {
         Report(f, bb, "load pointer operand must be a pointer");
       }
@@ -308,6 +389,7 @@ class Verifier {
         Report(f, bb, "load result must be a first-class type");
       }
     } else {
+      if (inst.As<StoreInst>()->IsAtomic()) CheckAtomic(f, bb, inst);
       if (!inst.GetOperand(1)->GetType()->IsPointer()) {
         Report(f, bb, "store pointer operand must be a pointer");
       }

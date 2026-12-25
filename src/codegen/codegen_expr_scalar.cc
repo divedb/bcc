@@ -7,6 +7,11 @@ namespace bcc::codegen {
 
 namespace {
 
+ir::AtomicOrdering DefaultOrder(LValue lv) {
+  return lv.IsAtomic() ? ir::AtomicOrdering::kSequentiallyConsistent
+                       : ir::AtomicOrdering::kNotAtomic;
+}
+
 /// Signedness of an integer-ish type for cast/compare selection.
 bool IsSigned(const ASTContext& ast, QualType t) {
   return ast.IsSignedIntegerType(t);
@@ -50,14 +55,15 @@ const ir::Value* CodeGenFunction::EmitLoadOfLValue(LValue lv) {
   }
 
   return builder_.CreateLoad(ConvertType(lv.GetType()), lv.GetPointer(),
-                             lv.GetAlign(), "", lv.IsVolatile());
+                             lv.GetAlign(), "", lv.IsVolatile(),
+                             DefaultOrder(lv));
 }
 
 const ir::Value* CodeGenFunction::EmitStoreOfScalar(const ir::Value* value,
                                                     LValue lv) {
   if (!lv.IsBitField()) {
-    builder_.CreateStore(value, lv.GetPointer(), lv.GetAlign(),
-                         lv.IsVolatile());
+    builder_.CreateStore(value, lv.GetPointer(), lv.GetAlign(), lv.IsVolatile(),
+                         DefaultOrder(lv));
     return value;
   }
 
@@ -179,6 +185,8 @@ const ir::Value* CodeGenFunction::EmitScalarExpr(const Expr* e) {
       return Ir().GetFP(ConvertType(e->GetType()),
                         e->As<FloatingLiteral>()->GetValue());
     }
+    case StmtClass::kAtomicExpr:
+      return EmitAtomicExpr(e->As<AtomicExpr>());
     case StmtClass::kOffsetOfExpr: {
       const auto* offset = e->As<OffsetOfExpr>();
       const ir::Value* result = Ir().GetInt64(offset->GetConstantOffset());
@@ -357,6 +365,19 @@ const ir::Value* CodeGenFunction::EmitIncDec(const UnaryOperator* e) {
 
   LValue lv = EmitLValue(sub);
   QualType t = sub->GetType();
+  if (lv.IsAtomic()) {
+    const auto op =
+        is_inc ? BinaryOperatorKind::kAdd : BinaryOperatorKind::kSub;
+    const ir::Type* ty = ConvertType(t);
+    const ir::Value* one = Ir().GetInt32(1);
+    if (ty->IsInteger() && !t->IsBoolType())
+      one = Ir().GetInt(ty->As<ir::IntegerType>(), 1);
+    if (ty->IsFloatingPoint()) one = Ir().GetFP(ty, 1);
+    auto comp = t->IsBoolType() ? Ast().IntTy() : t;
+    return EmitAtomicUpdate(
+        lv, op, one, t->IsPointerType() ? Ast().IntTy() : comp, comp, !is_pre,
+        ir::AtomicOrdering::kSequentiallyConsistent);
+  }
   const ir::Value* old = EmitLoadOfLValue(lv);
   const ir::Value* next = nullptr;
 
@@ -587,6 +608,11 @@ const ir::Value* CodeGenFunction::EmitBinaryOperator(
     }
 
     LValue lv = EmitLValue(lhs_e);
+    if (lv.IsAtomic()) {
+      return EmitAtomicUpdate(lv, base, EmitScalarExpr(rhs_e), rhs_e->GetType(),
+                              comp_t, false,
+                              ir::AtomicOrdering::kSequentiallyConsistent);
+    }
     const ir::Value* old = EmitLoadOfLValue(lv);
     const ir::Value* result;
     if (comp_t->IsPointerType()) {

@@ -2,6 +2,7 @@ bcc_cc_library(
   NAME codegen
   SRCS
     abi.cc
+    codegen_atomic.cc
     codegen_call.cc
     codegen_decl.cc
     codegen_expr.cc

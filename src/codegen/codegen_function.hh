@@ -126,6 +126,11 @@ class CodeGenFunction {
   const ir::Value* EmitCompareI1(const BinaryOperator* e);
   const ir::Value* EmitLogicalOp(const BinaryOperator* e);
   const ir::Value* EmitScalarConditional(const ConditionalOperator* e);
+  const ir::Value* EmitAtomicExpr(const AtomicExpr* e);
+  const ir::Value* EmitAtomicUpdate(LValue lv, BinaryOperatorKind op,
+                                    const ir::Value* rhs, QualType rhs_type,
+                                    QualType computation_type, bool return_old,
+                                    ir::AtomicOrdering order);
   const ir::Value* EmitIncDec(const UnaryOperator* e);
   /// Emits the call itself; result is the raw call value (may be an ABI
   /// carrier for aggregate returns; void returns yield nullptr).

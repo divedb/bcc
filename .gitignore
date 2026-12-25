@@ -5,3 +5,4 @@ ignored
 
 # Editor settings
 .vscode/
+.zcode/

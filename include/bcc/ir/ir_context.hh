@@ -43,6 +43,7 @@ class IRContext {
   /// iN for N in {1, 8, 16, 32, 64}.
   const IntegerType* GetIntType(unsigned bits) const noexcept;
 
+  const StructType* GetCmpXchgResultType(const Type* value_type);
   const ArrayType* GetArrayType(const Type* element, uint64_t num_elements);
 
   /// Plain signature (no attributes) — the common case for non-ABI types.
@@ -137,6 +138,7 @@ class IRContext {
   };
   std::map<FunctionTypeKey, std::unique_ptr<FunctionType>> function_types_;
 
+  std::map<const Type*, std::unique_ptr<StructType>> cmpxchg_types_;
   std::vector<std::unique_ptr<StructType>> struct_types_;
   std::map<std::string, unsigned> struct_name_counts_;
 

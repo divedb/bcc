@@ -78,6 +78,7 @@ class QualType {
 
   bool HasConst() const noexcept { return quals_.HasConst(); }
   bool HasVolatile() const noexcept { return quals_.HasVolatile(); }
+  bool HasAtomic() const noexcept { return quals_.HasAtomic(); }
 
   /// \brief The canonical (fully desugared) type, with this level's qualifiers
   ///        merged into the canonical qualifiers.

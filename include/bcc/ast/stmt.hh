@@ -41,6 +41,7 @@ enum class StmtClass : uint8_t {
   kCompoundAssignOperator,
   kConditionalOperator,
   kArraySubscriptExpr,
+  kAtomicExpr,
   kCallExpr,
   kMemberExpr,
   kImplicitCastExpr,

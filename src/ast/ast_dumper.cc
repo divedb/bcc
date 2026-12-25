@@ -336,6 +336,12 @@ void ASTDumper::DumpStmt(const Stmt* s, unsigned depth) {
       DumpStmt(ce->GetSubExpr(), depth + 1);
       return;
     }
+    case StmtClass::kAtomicExpr: {
+      print_expr_header("AtomicExpr");
+      os_ << "\n";
+      for (auto* arg : s->As<AtomicExpr>()->GetArgs()) DumpStmt(arg, depth + 1);
+      return;
+    }
     case StmtClass::kOffsetOfExpr: {
       const auto* offset = s->As<OffsetOfExpr>();
       print_expr_header("OffsetOfExpr");

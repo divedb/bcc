@@ -209,6 +209,15 @@ ExprResult Parser::ParseCastExpression(bool is_unary_context) {
         res = ParseBuiltinOffsetOf(loc);
         break;
       }
+      if (name->GetName().starts_with("__c11_atomic_") &&
+          TokIs(TokenKind::kLParen)) {
+        std::vector<Expr*> args;
+        SourceLocation close;
+        if (!ParseCallArguments(args, close)) return ExprResult::MakeInvalid();
+        res = sema_.ActOnAtomicExpr(name->GetName(), std::move(args),
+                                    {loc, close});
+        break;
+      }
       bool is_callee = TokIs(TokenKind::kLParen);
       res = sema_.ActOnIdExpression(sema_.GetCurScope(), name, loc,
                                     is_callee);
@@ -287,6 +296,26 @@ ExprResult Parser::ParseCastExpression(bool is_unary_context) {
 // Postfix suffixes: call, index, member, post-inc/dec.
 //===----------------------------------------------------------------------===//
 
+bool Parser::ParseCallArguments(std::vector<Expr*>& args,
+                                SourceLocation& close) {
+  BalancedDelimiterTracker parens(*this, TokenKind::kLParen);
+  parens.ConsumeOpen();
+  if (!TokIs(TokenKind::kRParen)) {
+    do {
+      ExprResult arg = ParseAssignmentExpression();
+      if (arg.IsInvalid()) {
+        SkipUntil({TokenKind::kRParen}, kStopBeforeMatch | kStopAtSemi);
+        parens.ConsumeClose();
+        return false;
+      }
+      args.push_back(arg.Get());
+    } while (TryConsumeToken(TokenKind::kComma));
+  }
+  if (parens.ConsumeClose()) return false;
+  close = parens.GetCloseLocation();
+  return true;
+}
+
 ExprResult Parser::ParsePostfixExpressionSuffix(ExprResult lhs,
                                                 bool designator_only) {
   for (;;) {
@@ -311,28 +340,12 @@ ExprResult Parser::ParsePostfixExpressionSuffix(ExprResult lhs,
       }
 
       case TokenKind::kLParen: {
-        BalancedDelimiterTracker parens(*this, TokenKind::kLParen);
-        parens.ConsumeOpen();
         std::vector<Expr*> args;
-        bool arg_error = false;
-        if (!TokIs(TokenKind::kRParen)) {
-          for (;;) {
-            ExprResult arg = ParseAssignmentExpression();
-            if (arg.IsInvalid()) {
-              arg_error = true;
-              SkipUntil({TokenKind::kRParen}, kStopBeforeMatch | kStopAtSemi);
-              break;
-            }
-            args.push_back(arg.Get());
-            if (!TryConsumeToken(TokenKind::kComma)) break;
-          }
-        }
-        parens.ConsumeClose();
-        if (lhs.IsInvalid() || arg_error) {
+        SourceLocation close;
+        if (!ParseCallArguments(args, close) || lhs.IsInvalid()) {
           lhs = ExprResult::MakeInvalid();
         } else {
-          lhs = sema_.ActOnCallExpr(lhs.Get(), std::move(args),
-                                    parens.GetCloseLocation());
+          lhs = sema_.ActOnCallExpr(lhs.Get(), std::move(args), close);
         }
         break;
       }

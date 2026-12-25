@@ -56,6 +56,7 @@ class LValue {
   }
 
   Address GetAddress() const noexcept { return addr_; }
+  bool IsAtomic() const noexcept { return type_.GetCanonical().HasAtomic(); }
   bool IsVolatile() const noexcept {
     return type_.GetCanonical().HasVolatile();
   }

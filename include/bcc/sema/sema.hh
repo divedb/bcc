@@ -206,6 +206,8 @@ class Sema {
                                   SourceLocation rparen, Expr* init);
   ExprResult StartOffsetOf(QualType type, SourceLocation loc,
                            const IdentifierInfo* name, SourceLocation member_loc);
+  ExprResult ActOnAtomicExpr(std::string_view name, std::vector<Expr*> args,
+                             SourceRange range);
   ExprResult ActOnOffsetOf(Expr* designator, SourceRange range);
   ExprResult ActOnSizeofAlignof(SourceLocation op_loc, bool is_sizeof,
                                 QualType type, Expr* operand,

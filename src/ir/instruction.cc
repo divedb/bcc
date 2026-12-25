@@ -23,11 +23,67 @@ void Instruction::EraseFromParent() {
   parent_->EraseInstruction(this);
 }
 
+std::string_view GetOrderingName(AtomicOrdering order) noexcept {
+  switch (order) {
+    case AtomicOrdering::kNotAtomic:
+      return "";
+    case AtomicOrdering::kMonotonic:
+      return "monotonic";
+    case AtomicOrdering::kAcquire:
+      return "acquire";
+    case AtomicOrdering::kRelease:
+      return "release";
+    case AtomicOrdering::kAcquireRelease:
+      return "acq_rel";
+    case AtomicOrdering::kSequentiallyConsistent:
+      return "seq_cst";
+  }
+  return "";
+}
+
+std::string_view GetAtomicRMWName(AtomicRMWOp op) noexcept {
+  switch (op) {
+    case AtomicRMWOp::kExchange:
+      return "xchg";
+    case AtomicRMWOp::kAdd:
+      return "add";
+    case AtomicRMWOp::kSub:
+      return "sub";
+    case AtomicRMWOp::kAnd:
+      return "and";
+    case AtomicRMWOp::kNand:
+      return "nand";
+    case AtomicRMWOp::kMax:
+      return "max";
+    case AtomicRMWOp::kMin:
+      return "min";
+    case AtomicRMWOp::kUMax:
+      return "umax";
+    case AtomicRMWOp::kUMin:
+      return "umin";
+    case AtomicRMWOp::kOr:
+      return "or";
+    case AtomicRMWOp::kXor:
+      return "xor";
+  }
+  return "";
+}
+
 std::string_view GetOpcodeName(Opcode op) noexcept {
   switch (op) {
     case Opcode::kAlloca: return "alloca";
     case Opcode::kLoad: return "load";
     case Opcode::kStore: return "store";
+    case Opcode::kAtomicRMW:
+      return "atomicrmw";
+    case Opcode::kCmpXchg:
+      return "cmpxchg";
+    case Opcode::kFence:
+      return "fence";
+    case Opcode::kExtractValue:
+      return "extractvalue";
+    case Opcode::kBitCast:
+      return "bitcast";
     case Opcode::kGEP: return "getelementptr";
     case Opcode::kAdd: return "add";
     case Opcode::kSub: return "sub";

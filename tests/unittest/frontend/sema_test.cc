@@ -5,6 +5,40 @@ namespace {
 
 using SemaTest = FrontendTest;
 
+TEST_F(SemaTest, AtomicRejectsInvalidOrders) {
+  Parse(R"(
+    #include <stdatomic.h>
+    void f(atomic_int *p, int *e) {
+      atomic_store_explicit(p, 3, memory_order_acquire);
+      atomic_load_explicit(p, memory_order_release);
+      atomic_compare_exchange_strong_explicit(p, e, 1, memory_order_release, memory_order_acquire);
+      atomic_compare_exchange_weak_explicit(p, e, 1, memory_order_seq_cst, memory_order_release);
+      atomic_thread_fence(9);
+    }
+  )");
+  EXPECT_EQ(NumErrors(), 5u);
+  EXPECT_TRUE(HasDiag(diag::err_atomic_order));
+}
+
+TEST_F(SemaTest, AtomicRejectsUnsupportedStorageAndOperands) {
+  Parse(R"(
+    #include <stdatomic.h>
+    _Atomic(const int) invalid;
+    _Atomic long double wide;
+    struct S { int x; };
+    _Atomic(struct S) record;
+    struct P { atomic_int i : 3; };
+    struct __attribute__((packed)) Q { char c; atomic_int x; };
+    void f(int *p, const atomic_int *c, atomic_int *a, long *expected) {
+      atomic_load(p);
+      atomic_store(c, 1);
+      atomic_compare_exchange_strong(a, expected, 1);
+    }
+  )");
+  EXPECT_TRUE(HasDiag(diag::err_atomic_type));
+  EXPECT_TRUE(HasDiag(diag::err_atomic_operation));
+  EXPECT_EQ(NumErrors(), 8u);
+}
 //===----------------------------------------------------------------------===//
 // Name lookup and redeclaration.
 //===----------------------------------------------------------------------===//

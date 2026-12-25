@@ -236,7 +236,7 @@ class Parser {
   /// \brief Rejects packed records containing bit-fields: GCC packs them
   ///        across allocation units, a layout rule bcc does not model —
   ///        err instead of silently mis-laying-out.
-  void CheckGnuPackedBitFields(RecordDecl* record, SourceLocation loc);
+  void CheckGnuPackedFields(RecordDecl* record, SourceLocation loc);
 
   /// Declaration attributes parsed at prefix positions (before the
   /// declaration specifiers) — drained by ParseDeclGroup, which owns the
@@ -278,6 +278,7 @@ class Parser {
   ExprResult ParseRHSOfBinaryExpression(ExprResult lhs, int min_prec);
   ExprResult ParsePostfixExpressionSuffix(ExprResult lhs,
                                           bool designator_only = false);
+  bool ParseCallArguments(std::vector<Expr*>& args, SourceLocation& close);
   ExprResult ParseBuiltinOffsetOf(SourceLocation loc);
   ExprResult ParseSizeofAlignofExpression();
   ExprResult ParseGenericSelectionExpression();

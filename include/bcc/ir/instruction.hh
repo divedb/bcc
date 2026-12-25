@@ -73,7 +73,7 @@ class AllocaInst final : public Instruction {
   uint64_t align_;
 };
 
-/// \brief `load [volatile] T, ptr P, align A`.
+/// \brief `load [atomic] [volatile] T, ptr P, align A`.
 class LoadInst final : public Instruction {
  public:
   LoadInst(const Type* loaded_type, const Value* ptr, uint64_t align,
@@ -85,6 +85,11 @@ class LoadInst final : public Instruction {
   const Value* GetPointer() const noexcept { return GetOperand(0); }
   uint64_t GetAlign() const noexcept { return align_; }
 
+  bool IsAtomic() const noexcept {
+    return ordering_ != AtomicOrdering::kNotAtomic;
+  }
+  AtomicOrdering GetOrdering() const noexcept { return ordering_; }
+  void SetOrdering(AtomicOrdering order) noexcept { ordering_ = order; }
   bool IsVolatile() const noexcept { return is_volatile_; }
   void SetVolatile(bool value) noexcept { is_volatile_ = value; }
 
@@ -96,10 +101,11 @@ class LoadInst final : public Instruction {
  private:
   uint64_t align_;
   bool is_volatile_;
+  AtomicOrdering ordering_ = AtomicOrdering::kNotAtomic;
 };
 
-/// \brief `store [volatile] T V, ptr P, align A`. Produces no value (type
-/// void).
+/// \brief `store [atomic] [volatile] T V, ptr P, align A`. Produces no value
+/// (type void).
 class StoreInst final : public Instruction {
  public:
   StoreInst(const Type* void_type, const Value* value, const Value* ptr,
@@ -112,6 +118,11 @@ class StoreInst final : public Instruction {
   const Value* GetPointer() const noexcept { return GetOperand(1); }
   uint64_t GetAlign() const noexcept { return align_; }
 
+  bool IsAtomic() const noexcept {
+    return ordering_ != AtomicOrdering::kNotAtomic;
+  }
+  AtomicOrdering GetOrdering() const noexcept { return ordering_; }
+  void SetOrdering(AtomicOrdering order) noexcept { ordering_ = order; }
   bool IsVolatile() const noexcept { return is_volatile_; }
   void SetVolatile(bool value) noexcept { is_volatile_ = value; }
 
@@ -123,6 +134,97 @@ class StoreInst final : public Instruction {
  private:
   uint64_t align_;
   bool is_volatile_;
+  AtomicOrdering ordering_ = AtomicOrdering::kNotAtomic;
+};
+
+/// Atomic updates return the value observed before the modification.
+class AtomicRMWInst final : public Instruction {
+ public:
+  AtomicRMWInst(AtomicRMWOp op, const Value* ptr, const Value* value,
+                AtomicOrdering order, uint64_t align, bool is_volatile)
+      : Instruction(Opcode::kAtomicRMW, value->GetType(), {ptr, value}),
+        op_(op),
+        order_(order),
+        align_(align),
+        volatile_(is_volatile) {}
+  AtomicRMWOp GetOperation() const { return op_; }
+  AtomicOrdering GetOrdering() const { return order_; }
+  uint64_t GetAlign() const { return align_; }
+  bool IsVolatile() const { return volatile_; }
+  static bool ClassOf(const Value* v) {
+    auto* i = v->As<Instruction>();
+    return i && i->GetOpcode() == Opcode::kAtomicRMW;
+  }
+
+ private:
+  AtomicRMWOp op_;
+  AtomicOrdering order_;
+  uint64_t align_;
+  bool volatile_;
+};
+
+/// Returns the literal pair {observed value, success bit}.
+class AtomicCmpXchgInst final : public Instruction {
+ public:
+  AtomicCmpXchgInst(const StructType* result, const Value* ptr,
+                    const Value* expected, const Value* desired,
+                    AtomicOrdering success, AtomicOrdering failure,
+                    uint64_t align, bool weak, bool is_volatile)
+      : Instruction(Opcode::kCmpXchg, result, {ptr, expected, desired}),
+        success_(success),
+        failure_(failure),
+        align_(align),
+        weak_(weak),
+        volatile_(is_volatile) {}
+  AtomicOrdering GetSuccessOrdering() const { return success_; }
+  AtomicOrdering GetFailureOrdering() const { return failure_; }
+  uint64_t GetAlign() const { return align_; }
+  bool IsWeak() const { return weak_; }
+  bool IsVolatile() const { return volatile_; }
+  static bool ClassOf(const Value* v) {
+    auto* i = v->As<Instruction>();
+    return i && i->GetOpcode() == Opcode::kCmpXchg;
+  }
+
+ private:
+  AtomicOrdering success_, failure_;
+  uint64_t align_;
+  bool weak_, volatile_;
+};
+
+class FenceInst final : public Instruction {
+ public:
+  FenceInst(const Type* void_type, AtomicOrdering order, bool single_thread)
+      : Instruction(Opcode::kFence, void_type, {}),
+        order_(order),
+        single_thread_(single_thread) {}
+  AtomicOrdering GetOrdering() const { return order_; }
+  bool IsSingleThread() const { return single_thread_; }
+  static bool ClassOf(const Value* v) {
+    auto* i = v->As<Instruction>();
+    return i && i->GetOpcode() == Opcode::kFence;
+  }
+
+ private:
+  AtomicOrdering order_;
+  bool single_thread_;
+};
+
+class ExtractValueInst final : public Instruction {
+ public:
+  ExtractValueInst(const Value* agg, unsigned index)
+      : Instruction(Opcode::kExtractValue,
+                    agg->GetType()->As<StructType>()->GetFields().at(index),
+                    {agg}),
+        index_(index) {}
+  unsigned GetIndex() const { return index_; }
+  static bool ClassOf(const Value* v) {
+    auto* i = v->As<Instruction>();
+    return i && i->GetOpcode() == Opcode::kExtractValue;
+  }
+
+ private:
+  unsigned index_;
 };
 
 /// \brief `getelementptr inbounds T, ptr P, idx...` — carries the source

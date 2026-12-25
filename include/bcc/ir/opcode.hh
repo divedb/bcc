@@ -5,11 +5,41 @@
 
 namespace bcc::ir {
 
+enum class AtomicOrdering : uint8_t {
+  kNotAtomic,
+  kMonotonic,
+  kAcquire,
+  kRelease,
+  kAcquireRelease,
+  kSequentiallyConsistent
+};
+
+enum class AtomicRMWOp : uint8_t {
+  kExchange,
+  kAdd,
+  kSub,
+  kAnd,
+  kNand,
+  kOr,
+  kXor,
+  kMax,
+  kMin,
+  kUMax,
+  kUMin
+};
+
+std::string_view GetOrderingName(AtomicOrdering order) noexcept;
+std::string_view GetAtomicRMWName(AtomicRMWOp op) noexcept;
+
 enum class Opcode : uint8_t {
   // Memory
   kAlloca,
   kLoad,
   kStore,
+  kAtomicRMW,
+  kCmpXchg,
+  kFence,
+  kExtractValue,
   kGEP,
   // Integer arithmetic / bitwise (binary)
   kAdd,
@@ -44,6 +74,7 @@ enum class Opcode : uint8_t {
   kSIToFP,
   kUIToFP,
   kPtrToInt,
+  kBitCast,
   kIntToPtr,
   // Control
   kBr,

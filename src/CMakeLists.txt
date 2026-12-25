@@ -60,6 +60,7 @@ bcc_cc_library(
     sema/decl_spec.cc
     sema/sema.cc
     sema/sema_decl.cc
+    sema/sema_atomic.cc
     sema/sema_expr.cc
     sema/sema_init.cc
     sema/sema_stmt.cc

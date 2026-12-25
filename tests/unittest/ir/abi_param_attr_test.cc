@@ -317,6 +317,48 @@ TEST_F(AbiParamAttrTest, UnsignedSmallIntParamCarriesZeroext) {
 // Interop level: bcc-lowered caller vs. system-compiler callee
 //===----------------------------------------------------------------------===//
 
+TEST_F(AbiParamAttrTest, AtomicOperationsMatchSystemCompiler) {
+  BCC_REQUIRE_INTEROP_TOOLS();
+  const auto caller = R"(
+    #include <stdatomic.h>
+    atomic_int x = ATOMIC_VAR_INIT(2);
+    atomic_flag flag = ATOMIC_FLAG_INIT;
+    int a[5];
+    _Atomic(int *) p = a;
+    _Atomic double d = 1.5;
+    int check(void);
+    int calls;
+    int rhs(void) { ++calls; return 3; }
+    int main(void) {
+      atomic_uint local;
+      atomic_init(&local, 1);
+      if (!atomic_is_lock_free(&local) || atomic_fetch_sub(&local, 1) != 1) return 1;
+      if (x++ != 2 || (x += 2) != 5 || (x *= rhs()) != 15 || calls != 1) return 2;
+      int expected = 13;
+      if (atomic_compare_exchange_strong(&x, &expected, 77) || expected != 15) return 3;
+      if (!atomic_compare_exchange_strong(&x, &expected, 77) || expected != 15) return 4;
+      if (atomic_exchange(&x, 12) != 77 || atomic_fetch_add(&x, 1) != 12) return 5;
+      if (atomic_flag_test_and_set(&flag) || !atomic_flag_test_and_set(&flag)) return 6;
+      atomic_flag_clear_explicit(&flag, memory_order_release);
+      if (atomic_fetch_add(&p, 2) != a || ++p != a + 3) return 7;
+      d *= 2;
+      if (atomic_exchange(&d, 4.5) != 3.0) return 8;
+      return check();
+    }
+  )";
+  const auto callee = R"(
+    #include <stdatomic.h>
+    extern atomic_int x;
+    extern atomic_flag flag;
+    extern int a[5];
+    extern _Atomic(int *) p;
+    extern _Atomic double d;
+    int check(void) {
+      return x != 13 || atomic_flag_test_and_set(&flag) || p != a + 3 || d != 4.5;
+    }
+  )";
+  EXPECT_EQ(RunInterop(caller, callee), 0) << last_ir_;
+}
 TEST_F(AbiParamAttrTest, LongDoubleLayoutAndCallsMatchSystemCompiler) {
   BCC_REQUIRE_INTEROP_TOOLS();
   const std::string types = R"(

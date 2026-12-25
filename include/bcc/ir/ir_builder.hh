@@ -47,15 +47,48 @@ class IRBuilder {
   }
 
   LoadInst* CreateLoad(const Type* type, const Value* ptr, uint64_t align,
-                       std::string name = "", bool is_volatile = false) {
-    return Append(std::make_unique<LoadInst>(type, ptr, align, is_volatile),
-                  std::move(name));
+                       std::string name = "", bool is_volatile = false,
+                       AtomicOrdering order = AtomicOrdering::kNotAtomic) {
+    auto load = std::make_unique<LoadInst>(type, ptr, align, is_volatile);
+    load->SetOrdering(order);
+    return Append(std::move(load), std::move(name));
   }
 
   StoreInst* CreateStore(const Value* value, const Value* ptr, uint64_t align,
-                         bool is_volatile = false) {
-    return Append(std::make_unique<StoreInst>(ctx_.GetVoidType(), value, ptr,
-                                              align, is_volatile));
+                         bool is_volatile = false,
+                         AtomicOrdering order = AtomicOrdering::kNotAtomic) {
+    auto store = std::make_unique<StoreInst>(ctx_.GetVoidType(), value, ptr,
+                                             align, is_volatile);
+    store->SetOrdering(order);
+    return Append(std::move(store));
+  }
+
+  AtomicRMWInst* CreateAtomicRMW(AtomicRMWOp op, const Value* ptr,
+                                 const Value* value, AtomicOrdering order,
+                                 uint64_t align, bool is_volatile = false) {
+    return Append(std::make_unique<AtomicRMWInst>(op, ptr, value, order, align,
+                                                  is_volatile),
+                  "atomic.old");
+  }
+
+  AtomicCmpXchgInst* CreateAtomicCmpXchg(
+      const Value* ptr, const Value* expected, const Value* desired,
+      AtomicOrdering success, AtomicOrdering failure, uint64_t align,
+      bool weak = false, bool is_volatile = false) {
+    return Append(
+        std::make_unique<AtomicCmpXchgInst>(
+            ctx_.GetCmpXchgResultType(expected->GetType()), ptr, expected,
+            desired, success, failure, align, weak, is_volatile),
+        "cmpxchg");
+  }
+
+  ExtractValueInst* CreateExtractValue(const Value* agg, unsigned index) {
+    return Append(std::make_unique<ExtractValueInst>(agg, index), "extract");
+  }
+
+  FenceInst* CreateFence(AtomicOrdering order, bool single_thread = false) {
+    return Append(
+        std::make_unique<FenceInst>(ctx_.GetVoidType(), order, single_thread));
   }
 
   GEPInst* CreateGEP(const Type* source_type, const Value* base,

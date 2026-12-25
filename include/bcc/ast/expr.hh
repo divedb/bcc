@@ -388,6 +388,58 @@ class ArraySubscriptExpr final : public Expr {
   const Expr* idx_;
 };
 
+enum class AtomicOp : uint8_t {
+  kInit,
+  kLoad,
+  kStore,
+  kExchange,
+  kCompareStrong,
+  kCompareWeak,
+  kFetchAdd,
+  kFetchSub,
+  kFetchAnd,
+  kFetchOr,
+  kFetchXor,
+  kThreadFence,
+  kSignalFence,
+  kIsLockFree
+};
+
+/// Numeric values match the built-in <stdatomic.h>.
+enum class MemoryOrder : uint8_t {
+  kRelaxed,
+  kConsume,
+  kAcquire,
+  kRelease,
+  kAcqRel,
+  kSeqCst,
+  kDynamic
+};
+
+class AtomicExpr final : public Expr {
+ public:
+  AtomicExpr(AtomicOp op, QualType type, SourceRange range,
+             std::vector<const Expr*> args, MemoryOrder order,
+             MemoryOrder failure)
+      : Expr(StmtClass::kAtomicExpr, type, ValueKind::kRValue, range),
+        op_(op),
+        args_(std::move(args)),
+        order_(order),
+        failure_(failure) {}
+  AtomicOp GetOperation() const { return op_; }
+  const auto& GetArgs() const { return args_; }
+  MemoryOrder GetOrder() const { return order_; }
+  MemoryOrder GetFailureOrder() const { return failure_; }
+  static bool ClassOf(const Stmt* s) {
+    return s->GetStmtClass() == StmtClass::kAtomicExpr;
+  }
+
+ private:
+  AtomicOp op_;
+  std::vector<const Expr*> args_;
+  MemoryOrder order_, failure_;
+};
+
 class CallExpr final : public Expr {
  public:
   CallExpr(const Expr* callee, std::vector<const Expr*> args, QualType type,

@@ -87,6 +87,17 @@ const FunctionType* IRContext::GetFunctionType(
   return slot.get();
 }
 
+const StructType* IRContext::GetCmpXchgResultType(const Type* type) {
+  auto& result = cmpxchg_types_[type];
+  if (!result) {
+    const auto* integer = type->As<IntegerType>();
+    const unsigned size = integer ? integer->GetBits() / 8 : 8;
+    result = std::make_unique<StructType>(
+        "", std::vector<const Type*>{type, GetInt1Type()}, 2 * size, size);
+  }
+  return result.get();
+}
+
 StructType* IRContext::CreateStructType(std::string name) {
   unsigned& count = struct_name_counts_[name];
   std::string unique_name =

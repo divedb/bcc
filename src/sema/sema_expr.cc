@@ -253,6 +253,10 @@ Sema::AssignConvertType Sema::CheckSingleAssignmentConstraints(
            lp.GetTypePtr()->IsFunctionType())) {
         pointees_compatible = false;
       }
+      if (pointees_compatible && !lp->IsVoidType() && !rp->IsVoidType() &&
+          lp.HasAtomic() != rp.HasAtomic()) {
+        return AssignConvertType::kIncompatible;
+      }
       if (pointees_compatible) {
         if (!lp.GetQualifiers().Contains(rp.GetQualifiers())) {
           rhs = ImpCastExprToType(rhs, lt, CastKind::kBitCast);
