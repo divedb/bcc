@@ -7,29 +7,44 @@
 
 namespace bcc {
 
+/// \brief True if \p cp is a '+' or '-' sign character.
 constexpr bool IsSign(uint32_t cp) noexcept { return cp == '+' || cp == '-'; }
 
+/// \brief True if \p cp is an ASCII whitespace character other than a newline
+///        (' ', '\t', '\v', or '\f').
 constexpr bool IsWhitespace(uint32_t cp) noexcept {
   return cp == ' ' || cp == '\t' || cp == '\v' || cp == '\f';
 }
 
+/// \brief True if \p cp is a newline character ('\n' or '\r').
 constexpr bool IsNewLine(uint32_t cp) noexcept {
   return cp == '\n' || cp == '\r';
 }
 
+/// \brief True if \p cp is an ASCII decimal digit ('0'-'9').
 constexpr bool IsDigit(uint32_t cp) noexcept { return cp >= '0' && cp <= '9'; }
 
+/// \brief The numeric value (0-9) of an ASCII decimal digit.
+///
+/// \param cp Must satisfy IsDigit(\p cp); asserted in debug builds.
+/// \return   The digit's numeric value.
 constexpr int DigitValue(uint32_t cp) noexcept {
   assert(IsDigit(cp) && "Expected a decimal digit");
 
   return cp - '0';
 }
 
+/// \brief True if \p cp is an ASCII hexadecimal digit ('0'-'9', 'a'-'f',
+///        or 'A'-'F').
 constexpr bool IsHexDigit(uint32_t cp) noexcept {
   return (cp >= '0' && cp <= '9') || (cp >= 'a' && cp <= 'f') ||
          (cp >= 'A' && cp <= 'F');
 }
 
+/// \brief The numeric value (0-15) of an ASCII hexadecimal digit.
+///
+/// \param cp Must satisfy IsHexDigit(\p cp); asserted in debug builds.
+/// \return   The digit's numeric value.
 constexpr int HexDigitValue(uint32_t cp) noexcept {
   assert(IsHexDigit(cp) && "Expected a hex digit");
 
@@ -40,21 +55,35 @@ constexpr int HexDigitValue(uint32_t cp) noexcept {
   __builtin_unreachable();
 }
 
-/// Returns the byte length of one splice, including optional spaces/tabs.
+/// \brief The byte length of one backslash-newline splice starting at \p p,
+///        including any spaces/tabs between the backslash and the newline.
+///
+/// \param p   Position of a potential splice; may equal \p end.
+/// \param end End of the buffer.
+/// \return    The splice length in bytes, or 0 if there is no splice at \p p.
 inline std::size_t LineSpliceLength(const char* p, const char* end) noexcept {
   if (p == end || *p != '\\') return 0;
+
   const char* start = p++;
+
   while (p != end && (*p == ' ' || *p == '\t')) ++p;
+
   if (p == end || !IsNewLine(*p)) return 0;
   if (*p++ == '\r' && p != end && *p == '\n') ++p;
+
   return static_cast<std::size_t>(p - start);
 }
 
-/// Removes translation-phase backslash-newline splices in a single pass.
+/// \brief Removes translation-phase backslash-newline splices in a single
+///        pass.
+///
+/// \param raw The raw source text, possibly containing splices.
+/// \return    A copy of \p raw with every splice removed.
 inline std::string RemoveLineSplices(std::string_view raw) {
   std::string out;
   out.reserve(raw.size());
   const char* end = raw.data() + raw.size();
+
   for (const char* p = raw.data(); p != end;) {
     if (auto length = LineSpliceLength(p, end)) {
       p += length;
@@ -62,10 +91,14 @@ inline std::string RemoveLineSplices(std::string_view raw) {
       out += *p++;
     }
   }
+  
   return out;
 }
 
-// Appends the UTF-8 encoding of codepoint \p cp to \p out.
+/// \brief Appends the UTF-8 encoding of codepoint \p cp to \p out.
+///
+/// \param cp  The Unicode codepoint to encode.
+/// \param out The string the encoded bytes are appended to.
 inline void AppendUtf8(uint32_t cp, std::string& out) {
   if (cp <= 0x7F) {
     out += static_cast<char>(cp);
@@ -84,9 +117,14 @@ inline void AppendUtf8(uint32_t cp, std::string& out) {
   }
 }
 
-// Decodes \uXXXX and \UXXXXXXXX universal-character-names in an identifier's
-// spelling to their UTF-8 encoding, matching how Clang prints identifiers in
-// -E output. Other backslash sequences are left untouched.
+/// \brief Decodes \uXXXX and \UXXXXXXXX universal-character-names in an
+///        identifier's spelling to their UTF-8 encoding, matching how Clang
+///        prints identifiers in -E output.
+///
+/// Other backslash sequences are left untouched.
+///
+/// \param s The identifier's raw spelling.
+/// \return  A copy of \p s with all UCNs replaced by their UTF-8 encoding.
 inline std::string DecodeIdentifierUCNs(std::string_view s) {
   std::string out;
   out.reserve(s.size());
