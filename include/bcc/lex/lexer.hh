@@ -95,6 +95,12 @@ class Lexer {
   Token LexCommentOrSlash(Cursor cursor);
   Token LexNewLine(Cursor cursor, uint32_t lead);
   Token LexWhiteSpace(Cursor cursor);
+
+  /// \brief Scans a token starting with a backslash: a \uXXXX / \UXXXXXXXX
+  ///        UCN that may begin an identifier, a GAS \name parameter, or a
+  ///        stray backslash. An out-of-range UCN is swallowed whole and the
+  ///        scan restarts at what follows it.
+  Token LexBackslash(Cursor cursor, bool recognize_header_name);
   /// @}
 
   Token EOFToken() noexcept;

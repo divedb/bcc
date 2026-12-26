@@ -3,7 +3,6 @@
 #include <array>
 #include <cassert>
 #include <cstring>
-#include <optional>
 
 #include "bcc/basic/diagnostic.hh"
 #include "bcc/basic/diagnostic_ids.hh"
@@ -56,79 +55,24 @@ constexpr bool IsPunctuatorStart(uint32_t ch) noexcept {
 }
 
 struct LiteralPrefix {
+  std::string_view spelling;  // full introducer, including the delimiter
   TokenKind kind;
-  char delimiter;
-  Cursor body;  // positioned just past the opening delimiter
 };
 
-// Precondition: `cursor` is positioned immediately after `lead` has been
-// consumed. `lead` is one of: ' " u U L (as dispatched by LexToken).
-//
-// Peeks ahead to determine whether `lead` and what follows constitute a valid
-// literal introduction. Returns the kind, the opening delimiter character, and
-// a cursor positioned just past that delimiter. Returns nullopt when the
-// sequence is not a literal and the caller should fall back to LexIdentifier.
-//
-// All peeking is done on a local copy of `cursor`, so the caller's cursor is
-// never modified regardless of the outcome.
-std::optional<LiteralPrefix> TryClassifyLiteralPrefix(Cursor cursor,
-                                                      uint32_t lead) {
-  // Plain delimiters: `lead` itself is the opening delimiter, and `cursor` is
-  // already positioned past it.
-  if (lead == '\'') {
-    return LiteralPrefix{TokenKind::kCharConstant, '\'', cursor};
-  }
-
-  if (lead == '"') return LiteralPrefix{TokenKind::kStringLiteral, '"', cursor};
-
-  // Single-character encoding prefixes (U, L, u): peek one character.
-  DecodedChar ch1 = cursor.Next();
-
-  if (lead == 'U') {
-    if (ch1.codepoint == '\'') {
-      return LiteralPrefix{TokenKind::kUtf32CharConstant, '\'', cursor};
-    }
-
-    if (ch1.codepoint == '"') {
-      return LiteralPrefix{TokenKind::kUtf32StringLiteral, '"', cursor};
-    }
-
-    return std::nullopt;
-  }
-
-  if (lead == 'L') {
-    if (ch1.codepoint == '\'') {
-      return LiteralPrefix{TokenKind::kWideCharConstant, '\'', cursor};
-    }
-
-    if (ch1.codepoint == '"') {
-      return LiteralPrefix{TokenKind::kWideStringLiteral, '"', cursor};
-    }
-
-    return std::nullopt;
-  }
-
-  // lead == 'u': may be u', u", or the two-character prefix u8.
-  if (ch1.codepoint == '\'') {
-    return LiteralPrefix{TokenKind::kUtf16CharConstant, '\'', cursor};
-  }
-
-  if (ch1.codepoint == '"') {
-    return LiteralPrefix{TokenKind::kUtf16StringLiteral, '"', cursor};
-  }
-
-  if (ch1.codepoint != '8') return std::nullopt;
-
-  // u8 prefix: peek one more character for the delimiter.
-  // u8' is not a valid literal prefix in C11/C17; u8 is lexed as an identifier.
-  DecodedChar ch2 = cursor.Next();
-
-  if (ch2.codepoint == '"') {
-    return LiteralPrefix{TokenKind::kUtf8StringLiteral, '"', cursor};
-  }
-
-  return std::nullopt;
-}
+// Literal introducers, checked exhaustively: every character of a table entry
+// must match for it to apply. u8' is deliberately absent — it is not a valid
+// prefix, so u8 is lexed as an identifier.
+constexpr LiteralPrefix kLiteralPrefixes[] = {
+    {"u8\"", TokenKind::kUtf8StringLiteral},
+    {"u'", TokenKind::kUtf16CharConstant},
+    {"u\"", TokenKind::kUtf16StringLiteral},
+    {"U'", TokenKind::kUtf32CharConstant},
+    {"U\"", TokenKind::kUtf32StringLiteral},
+    {"L'", TokenKind::kWideCharConstant},
+    {"L\"", TokenKind::kWideStringLiteral},
+    {"'", TokenKind::kCharConstant},
+    {"\"", TokenKind::kStringLiteral},
+};
 
 // C disallows UCNs naming basic source characters below 0x00A0, except '$',
 // '@', and '`', and also forbids surrogate code points outright.
@@ -310,14 +254,14 @@ Token Lexer::LexPPNumberOrPeriod(Cursor cursor,
          "LexPPNumberOrPeriod should only be called for '.' or digit "
          "leads");
 
-  Cursor saved_cursor = cursor;
-  DecodedChar ch = cursor.Next();
+  Cursor candidate = cursor;
+  DecodedChar ch = candidate.Next();
 
   if (ch.IsValid() && IsDigit(ch.codepoint)) {
-    return LexNumericConstant(cursor);
+    return LexNumericConstant(candidate);
   }
 
-  return LexPunctuator(saved_cursor, lead);
+  return LexPunctuator(cursor, lead);
 }
 
 Token Lexer::LexPunctuator(Cursor cursor, uint32_t lead) {
@@ -356,32 +300,23 @@ Token Lexer::LexPunctuator(Cursor cursor, uint32_t lead) {
 //               consumed. `has_ucn` records whether that first character
 //               came from a \uXXXX or \UXXXXXXXX escape.
 Token Lexer::LexIdentifier(Cursor cursor, bool has_ucn) {
-  while (!cursor.AtEnd()) {
-    Cursor saved_cursor = cursor;
-    DecodedChar ch = cursor.Next();
+  while (true) {
+    Cursor candidate = cursor;
+    DecodedChar ch = candidate.Next();
 
-    // Invalid UTF-8 ends the identifier; restore so the bad byte is not
-    // included in the lexeme and is re-lexed as the next token.
-    if (!ch.IsValid()) {
-      cursor = saved_cursor;
-      break;
-    }
+    if (!ch.IsValid()) break;
 
     if (ch.codepoint == '\\') {
-      ch = DecodeUCN(cursor);
+      ch = DecodeUCN(candidate);
 
-      if (!ch.IsValid() || IsForbiddenUCNCodepoint(ch.codepoint)) {
-        cursor = saved_cursor;
-        break;
-      }
+      if (!ch.IsValid() || IsForbiddenUCNCodepoint(ch.codepoint)) break;
 
       has_ucn = true;
     }
 
-    if (!IsIdentifierContinue(ch.codepoint)) {
-      cursor = saved_cursor;
-      break;
-    }
+    if (!IsIdentifierContinue(ch.codepoint)) break;
+
+    cursor = candidate;
   }
 
   if (has_ucn) token_flags_ |= TokenFlag::kHasUCN;
@@ -397,29 +332,30 @@ Token Lexer::LexIdentifier(Cursor cursor, bool has_ucn) {
 // Returns kUnknown for unterminated literals (unescaped newline or EOF).
 Token Lexer::LexDelimitedLiteral(Cursor cursor, TokenKind kind,
                                          char delimiter) {
-  while (!cursor.AtEnd()) {
-    Cursor saved = cursor;
-    DecodedChar ch = cursor.Next();
-
-    // Invalid UTF-8 is kept as literal text; Next() already stepped past the
-    // bad byte.
-    if (ch.IsInvalidUTF8()) continue;
-
-    if (ch.codepoint == '\\') {
-      if (!cursor.AtEnd()) (void)cursor.Next();
-
-      continue;
-    }
+  while (true) {
+    Cursor candidate = cursor;
+    DecodedChar ch = candidate.Next();
 
     if (ch.codepoint == static_cast<uint32_t>(delimiter)) {
-      return FinalizeToken(kind, cursor);
+      return FinalizeToken(kind, candidate);
     }
 
-    if (IsNewLine(ch.codepoint)) {
-      // The newline is not part of the unterminated literal.
-      cursor = saved;
+    // A newline ends the literal unterminated and is not committed; a
+    // trailing line splice at EOF is part of its extent. Invalid UTF-8 is
+    // kept as literal text.
+    if (ch.IsEOF()) {
+      cursor = candidate;
       break;
     }
+
+    if (IsNewLine(ch.codepoint)) break;
+
+    if (ch.codepoint == '\\') {
+      // The escape consumes one more character; nothing follows EOF.
+      (void)candidate.Next();
+    }
+
+    cursor = candidate;
   }
 
   // Unterminated literal, ended by a newline or EOF.
@@ -434,8 +370,25 @@ Token Lexer::LexDelimitedLiteral(Cursor cursor, TokenKind kind,
 
 Token Lexer::LexDelimitedLiteralOrIdentifier(Cursor cursor,
                                                      uint32_t lead) {
-  if (auto prefix = TryClassifyLiteralPrefix(cursor, lead)) {
-    return LexDelimitedLiteral(prefix->body, prefix->kind, prefix->delimiter);
+  for (const LiteralPrefix& entry : kLiteralPrefixes) {
+    if (lead != static_cast<unsigned char>(entry.spelling[0])) continue;
+
+    Cursor candidate = cursor;
+    bool matches = true;
+
+    for (std::size_t i = 1; i < entry.spelling.size(); ++i) {
+      DecodedChar ch = candidate.Next();
+
+      if (!ch.IsValid() ||
+          ch.codepoint != static_cast<unsigned char>(entry.spelling[i])) {
+        matches = false;
+        break;
+      }
+    }
+
+    if (matches) {
+      return LexDelimitedLiteral(candidate, entry.kind, entry.spelling.back());
+    }
   }
 
   return LexIdentifier(cursor);
@@ -467,19 +420,20 @@ Token Lexer::LexMultiLineComment(Cursor cursor) {
 }
 
 Token Lexer::LexSingleLineComment(Cursor cursor) {
-  while (!cursor.AtEnd()) {
-    Cursor saved_cursor = cursor;
-    DecodedChar ch = cursor.Next();
+  while (true) {
+    Cursor candidate = cursor;
+    DecodedChar ch = candidate.Next();
 
-    // Invalid UTF-8 is treated as comment text; Next() already stepped past
-    // the bad byte.
-    if (ch.IsInvalidUTF8()) continue;
-
-    if (ch.IsEOF()) break;
-
-    if (IsNewLine(ch.codepoint)) {
-      return FinalizeToken(TokenKind::kComment, saved_cursor);
+    // The newline ends the comment but is not part of it; a trailing line
+    // splice at EOF is. Invalid UTF-8 is treated as comment text.
+    if (ch.IsEOF()) {
+      cursor = candidate;
+      break;
     }
+
+    if (IsNewLine(ch.codepoint)) break;
+
+    cursor = candidate;
   }
 
   return FinalizeToken(TokenKind::kComment, cursor);
@@ -488,18 +442,18 @@ Token Lexer::LexSingleLineComment(Cursor cursor) {
 // precondition: The first character of the token has already been consumed
 //               and is a '/'.
 Token Lexer::LexCommentOrSlash(Cursor cursor) {
-  Cursor saved_cursor = cursor;
-  DecodedChar ch = cursor.Next();
+  Cursor candidate = cursor;
+  DecodedChar ch = candidate.Next();
 
   // If the next character is not '/' or '*', this is not a comment. Delegate
   // to LexPunctuator to check for multi-character punctuators such as "/=".
   if (!ch.IsValid() || (ch.codepoint != '/' && ch.codepoint != '*')) {
-    return LexPunctuator(saved_cursor, '/');
+    return LexPunctuator(cursor, '/');
   }
 
-  if (ch.codepoint == '/') return LexSingleLineComment(cursor);
+  if (ch.codepoint == '/') return LexSingleLineComment(candidate);
 
-  return LexMultiLineComment(cursor);
+  return LexMultiLineComment(candidate);
 }
 
 Token Lexer::LexNewLine(Cursor cursor, uint32_t lead) {
@@ -517,20 +471,13 @@ Token Lexer::LexNewLine(Cursor cursor, uint32_t lead) {
 // Precondition: The first character of the token has already been consumed
 //               and is a whitespace character.
 Token Lexer::LexWhiteSpace(Cursor cursor) {
-  while (!cursor.AtEnd()) {
-    Cursor saved_cursor = cursor;
-    DecodedChar ch = cursor.Next();
+  while (true) {
+    Cursor candidate = cursor;
+    DecodedChar ch = candidate.Next();
 
-    // Invalid UTF-8 ends the run; restore so the bad byte is re-lexed as the
-    // next token rather than swallowed into the whitespace.
-    if (!ch.IsValid()) {
-      cursor = saved_cursor;
-      break;
-    }
+    if (!ch.IsValid() || !IsWhitespace(ch.codepoint)) break;
 
-    if (!IsWhitespace(ch.codepoint)) {
-      return FinalizeToken(TokenKind::kWhitespace, saved_cursor);
-    }
+    cursor = candidate;
   }
 
   return FinalizeToken(TokenKind::kWhitespace, cursor);
@@ -563,6 +510,64 @@ Token Lexer::FinalizeToken(TokenKind kind, Cursor cursor) noexcept {
   }
 
   return Token{loc, kind, start, length, token_flags_};
+}
+
+// precondition: cursor is positioned after the leading '\'.
+//
+// A backslash begins a \uXXXX / \UXXXXXXXX universal character name that may
+// start an identifier. DecodeUCN restores `cursor` on failure, so on that
+// path it still marks the end of a lone backslash.
+Token Lexer::LexBackslash(Cursor cursor, bool recognize_header_name) {
+  DecodedChar ucn = DecodeUCN(cursor);
+
+  if (!ucn.IsValid()) {
+    // Not a valid UCN.  Treat it as an identifier (including the '\') when
+    // the next character can start an identifier -- this accommodates GAS
+    // macro parameters such as \name inside .macro / .endm blocks.  \u and
+    // \U are UCN prefix attempts, so they still get the malformed-UCN
+    // diagnostic; for any other letter, underscore, or high-byte start,
+    // treat as an assembly-style \name identifier.
+    if (!cursor.AtEnd()) {
+      unsigned char first = *cursor.Current();
+
+      if ((std::isalpha(first) && first != 'u' && first != 'U') ||
+          first == '_' || first & 0x80) {
+        return LexIdentifier(cursor);
+      }
+    }
+
+    // Otherwise the stray backslash is a kUnknown token on its own.
+    if (diag_) diag_->Report(CurrentTokenLoc(), diag::err_malformed_ucn);
+
+    return FinalizeToken(TokenKind::kUnknown, cursor);
+  }
+
+  if (ucn.codepoint > 0x10FFFF) {
+    // A syntactically valid UCN whose value exceeds the Unicode range is
+    // diagnosed and swallowed without producing a token, matching clang.
+    if (diag_) diag_->Report(CurrentTokenLoc(), diag::err_ucn_invalid);
+
+    cursor_ = cursor;  // consume the entire UCN
+    return LexToken(recognize_header_name);
+  }
+
+  if (IsForbiddenUCNCodepoint(ucn.codepoint)) {
+    if (diag_) {
+      diag_->Report(CurrentTokenLoc(), diag::err_forbidden_ucn_codepoint);
+    }
+
+    return FinalizeToken(TokenKind::kUnknown, cursor);
+  }
+
+  if (!IsIdentifierStart(ucn.codepoint)) {
+    if (diag_) {
+      diag_->Report(CurrentTokenLoc(), diag::err_invalid_ucn_in_identifier);
+    }
+
+    return FinalizeToken(TokenKind::kUnknown, cursor);
+  }
+
+  return LexIdentifier(cursor, /*has_ucn=*/true);
 }
 
 Token Lexer::LexToken(bool recognize_header_name) {
@@ -598,59 +603,7 @@ Token Lexer::LexToken(bool recognize_header_name) {
 
   if (IsDigit(cp) || cp == '.') return LexPPNumberOrPeriod(lookahead, cp);
 
-  if (cp == '\\') {
-    Cursor before_ucn = lookahead;  // position after '\', before 'u'
-    DecodedChar ucn = DecodeUCN(lookahead);
-
-    if (!ucn.IsValid()) {
-      // Not a valid UCN.  Treat it as an identifier (includes '\') when the
-      // next character can start an identifier -- this accommodates GAS macro
-      // parameters such as \name inside .macro / .endm blocks.  Otherwise
-      // emit the stray backslash as kUnknown.
-      if (!before_ucn.AtEnd()) {
-        unsigned char first = *before_ucn.Current();
-        // \u and \U are UCN prefix attempts; if the hex digits are bogus we
-        // still want the malformed-UCN diagnostic.  For any other letter,
-        // underscore, or high-byte start, treat as an assembly-style
-        // \name identifier (GAS macro parameter).
-        if ((std::isalpha(first) && first != 'u' && first != 'U') ||
-            first == '_' || first & 0x80) {
-          return LexIdentifier(lookahead);
-        }
-      }
-
-      if (diag_) diag_->Report(CurrentTokenLoc(), diag::err_malformed_ucn);
-
-      return FinalizeToken(TokenKind::kUnknown, before_ucn);
-    }
-
-    if (ucn.codepoint > 0x10FFFF) {
-      // A syntactically valid UCN whose value exceeds the Unicode range is
-      // diagnosed and swallowed without producing a token, matching clang.
-      if (diag_) diag_->Report(CurrentTokenLoc(), diag::err_ucn_invalid);
-
-      cursor_ = lookahead;  // consume the entire UCN
-      return LexToken(recognize_header_name);
-    }
-
-    if (IsForbiddenUCNCodepoint(ucn.codepoint)) {
-      if (diag_) {
-        diag_->Report(CurrentTokenLoc(), diag::err_forbidden_ucn_codepoint);
-      }
-
-      return FinalizeToken(TokenKind::kUnknown, lookahead);
-    }
-
-    if (!IsIdentifierStart(ucn.codepoint)) {
-      if (diag_) {
-        diag_->Report(CurrentTokenLoc(), diag::err_invalid_ucn_in_identifier);
-      }
-
-      return FinalizeToken(TokenKind::kUnknown, lookahead);
-    }
-
-    return LexIdentifier(lookahead, /*has_ucn=*/true);
-  }
+  if (cp == '\\') return LexBackslash(lookahead, recognize_header_name);
 
   if (IsIdentifierStart(cp)) return LexIdentifier(lookahead);
   if (IsPunctuatorStart(cp)) return LexPunctuator(lookahead, cp);
