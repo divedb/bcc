@@ -11,6 +11,22 @@ namespace {
 
 static_assert(sizeof(void*) != 8 || sizeof(Token) <= 32);
 
+TEST(TokenTest, KindPredicatesAndFlags) {
+  Token token;
+  EXPECT_TRUE(token.IsUnknown());
+  EXPECT_FALSE(token.IsEOF());
+  EXPECT_TRUE(token.IsNot(TokenKind::kIdentifier));
+  EXPECT_TRUE(token.IsOneOf(TokenKind::kEOF, TokenKind::kUnknown));
+  EXPECT_FALSE(token.IsOneOf({TokenKind::kEOF, TokenKind::kIdentifier}));
+
+  token.SetFlag(TokenFlag::kStartOfLine | TokenFlag::kLeadingSpace);
+  token.SetFlag(TokenFlag::kLeadingSpace, false);
+  token.SetFlag(TokenFlag::kDisableExpand, true);
+  EXPECT_TRUE(token.IsStartOfLine());
+  EXPECT_FALSE(token.HasLeadingSpace());
+  EXPECT_TRUE(token.IsDisableExpand());
+}
+
 struct ExpectedToken {
   TokenKind kind;
   std::string_view lexeme;

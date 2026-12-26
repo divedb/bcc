@@ -348,15 +348,12 @@ bool Preprocessor::HandleEndOfFile(const Token& eof_tok, Token& result) {
 }
 
 IdentifierInfo* Preprocessor::ResolveIdentifier(Token& tok) {
+  if (auto* info = tok.GetIdentifierInfo()) return info;
+
   std::string storage;
-  IdentifierInfo* info = &identifiers_.Get(tok.GetSpelling(storage));
-
-  tok.SetIdentifierInfo(info);
-  // Promote to the keyword kind when the spelling is a keyword; a no-op
-  // (kIdentifier -> kIdentifier) otherwise.
-  tok.SetKind(info->GetTokenKind());
-
-  return info;
+  auto& info = identifiers_.Get(tok.GetSpelling(storage));
+  tok.BindIdentifier(info, info.GetTokenKind());
+  return &info;
 }
 
 const FileEntry* Preprocessor::FileEntryOf(

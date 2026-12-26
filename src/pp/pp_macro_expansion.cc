@@ -613,16 +613,8 @@ bool TokenLexer::Lex(Token& result) {
         pp_.GetSourceManager().GetLocForOffset(expansion_fid_, cur_token_));
     if (cur_token_ == 0) {
       // The first expanded token adopts the invocation's spacing.
-      if (first_token_at_start_of_line_) {
-        tok.SetFlag(TokenFlag::kStartOfLine);
-      } else {
-        tok.ClearFlag(TokenFlag::kStartOfLine);
-      }
-      if (first_token_has_leading_space_) {
-        tok.SetFlag(TokenFlag::kLeadingSpace);
-      } else {
-        tok.ClearFlag(TokenFlag::kLeadingSpace);
-      }
+      tok.SetFlag(TokenFlag::kStartOfLine, first_token_at_start_of_line_);
+      tok.SetFlag(TokenFlag::kLeadingSpace, first_token_has_leading_space_);
     } else if (inherit_leading_space_) {
       // A nested expansion that had a leading space expanded to nothing:
       // that space flows onto this token.
@@ -757,14 +749,8 @@ void TokenLexer::BuildExpansion(MacroArgs* args) {
                 Token t = arg_tokens[k];
 
                 if (k == 0) {
-                  if (ct.IsStartOfLine())
-                    t.SetFlag(TokenFlag::kStartOfLine);
-                  else
-                    t.ClearFlag(TokenFlag::kStartOfLine);
-                  if (ct.HasLeadingSpace())
-                    t.SetFlag(TokenFlag::kLeadingSpace);
-                  else
-                    t.ClearFlag(TokenFlag::kLeadingSpace);
+                  t.SetFlag(TokenFlag::kStartOfLine, ct.IsStartOfLine());
+                  t.SetFlag(TokenFlag::kLeadingSpace, ct.HasLeadingSpace());
                 }
 
                 produced.push_back(std::move(t));
@@ -777,14 +763,9 @@ void TokenLexer::BuildExpansion(MacroArgs* args) {
           // overriding any earlier spacing, but still gains a pending
           // leading space if an earlier empty parameter carried one.
           if (!produced.empty()) {
-            if (cur.IsStartOfLine())
-              produced[0].SetFlag(TokenFlag::kStartOfLine);
-            else
-              produced[0].ClearFlag(TokenFlag::kStartOfLine);
-            if (cur.HasLeadingSpace() || pending_leading_space_)
-              produced[0].SetFlag(TokenFlag::kLeadingSpace);
-            else
-              produced[0].ClearFlag(TokenFlag::kLeadingSpace);
+            produced[0].SetFlag(TokenFlag::kStartOfLine, cur.IsStartOfLine());
+            produced[0].SetFlag(TokenFlag::kLeadingSpace,
+                                cur.HasLeadingSpace() || pending_leading_space_);
             pending_leading_space_ = false;
           }
           AppendOrPaste(owned_tokens_, produced, pending_paste);
@@ -837,14 +818,8 @@ void TokenLexer::BuildExpansion(MacroArgs* args) {
     // Only the *right* operand of a `##` (pending_paste) is exempt, since its
     // leading space is discarded when it is pasted onto the previous token.
     if (pidx >= 0 && !produced.empty() && !pending_paste) {
-      if (cur.IsStartOfLine())
-        produced[0].SetFlag(TokenFlag::kStartOfLine);
-      else
-        produced[0].ClearFlag(TokenFlag::kStartOfLine);
-      if (cur.HasLeadingSpace())
-        produced[0].SetFlag(TokenFlag::kLeadingSpace);
-      else
-        produced[0].ClearFlag(TokenFlag::kLeadingSpace);
+      produced[0].SetFlag(TokenFlag::kStartOfLine, cur.IsStartOfLine());
+      produced[0].SetFlag(TokenFlag::kLeadingSpace, cur.HasLeadingSpace());
     }
 
     // Transfer pending leading space from an empty-parameter substitution
@@ -917,14 +892,8 @@ std::optional<Token> TokenLexer::PasteTokens(const Token& lhs,
   // Preserve leading-spacing and start-of-line flags from the LHS token so that
   // the pasted result reads naturally in the output stream (e.g. the space
   // before `test_` in `int test_##name` remains before `test_dirty`).
-  if (lhs.IsStartOfLine())
-    first.SetFlag(TokenFlag::kStartOfLine);
-  else
-    first.ClearFlag(TokenFlag::kStartOfLine);
-  if (lhs.HasLeadingSpace())
-    first.SetFlag(TokenFlag::kLeadingSpace);
-  else
-    first.ClearFlag(TokenFlag::kLeadingSpace);
+  first.SetFlag(TokenFlag::kStartOfLine, lhs.IsStartOfLine());
+  first.SetFlag(TokenFlag::kLeadingSpace, lhs.HasLeadingSpace());
   return first;
 }
 

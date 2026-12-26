@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cassert>
 #include <cstdint>
 #include <initializer_list>
 #include <string>
@@ -14,7 +15,7 @@ namespace bcc {
 
 class IdentifierInfo;
 
-enum class TokenFlag : uint8_t {
+enum class TokenFlag : uint16_t {
   kNone = 0,
   kStartOfLine = 0x01,    ///< At start of line or only after whitespace.
   kLeadingSpace = 0x02,   ///< Whitespace exists before this token.
@@ -22,20 +23,30 @@ enum class TokenFlag : uint8_t {
   kNeedsCleaning = 0x08   ///< Contained an escaped newline.
 };
 
-inline constexpr TokenFlag operator|(TokenFlag lhs, TokenFlag rhs) {
-  return static_cast<TokenFlag>(static_cast<uint8_t>(lhs) |
-                                static_cast<uint8_t>(rhs));
+inline constexpr TokenFlag operator|(TokenFlag lhs, TokenFlag rhs) noexcept {
+  return static_cast<TokenFlag>(static_cast<uint16_t>(lhs) |
+                                static_cast<uint16_t>(rhs));
 }
 
-inline constexpr TokenFlag operator&(TokenFlag lhs, TokenFlag rhs) {
-  return static_cast<TokenFlag>(static_cast<uint8_t>(lhs) &
-                                static_cast<uint8_t>(rhs));
+inline constexpr TokenFlag operator&(TokenFlag lhs, TokenFlag rhs) noexcept {
+  return static_cast<TokenFlag>(static_cast<uint16_t>(lhs) &
+                                static_cast<uint16_t>(rhs));
 }
 
-inline constexpr TokenFlag& operator|=(TokenFlag& lhs, TokenFlag rhs) {
+inline constexpr TokenFlag& operator|=(TokenFlag& lhs, TokenFlag rhs) noexcept {
   return lhs = lhs | rhs;
 }
 
+inline constexpr TokenFlag operator~(TokenFlag flag) noexcept {
+  return static_cast<TokenFlag>(~static_cast<uint16_t>(flag));
+}
+
+inline constexpr TokenFlag& operator&=(TokenFlag& lhs, TokenFlag rhs) noexcept {
+  return lhs = lhs & rhs;
+}
+
+/// A non-owning token. Copies borrow source or scratch buffers and, after
+/// identifier lookup, the preprocessor's identifier table.
 class Token {
  public:
   /// \brief Constructs an invalid token with no source location, no lexeme, and
@@ -54,33 +65,33 @@ class Token {
   /// \param flag   Initial token flags.
   Token(SourceLocation loc, TokenKind kind, const char* data, uint32_t length,
         TokenFlag flag = TokenFlag::kNone) noexcept
-      : data_(data), loc_(loc), length_(length), kind_(kind), flag_(flag) {}
+      : data_(data), loc_(loc), length_(length), kind_(kind), flags_(flag) {}
 
   SourceLocation GetLocation() const noexcept { return loc_; }
   /// Raw byte count, including escaped newlines.
   uint32_t GetLength() const noexcept { return length_; }
   TokenKind GetKind() const noexcept { return kind_; }
 
-  bool IsIdentifier() const noexcept { return kind_ == TokenKind::kIdentifier; }
+  constexpr bool Is(TokenKind kind) const noexcept { return kind_ == kind; }
+  constexpr bool IsNot(TokenKind kind) const noexcept { return !Is(kind); }
 
-  /// \brief Checks if the token kind matches any of the specified kinds.
-  ///
-  /// \param kinds The token kinds to check against.
-  /// \return      True if the token kind matches any of the specified
-  ///              kinds; otherwise false.
-  bool IsOneOf(std::initializer_list<TokenKind> kinds) const noexcept {
-    for (TokenKind k : kinds) {
-      if (kind_ == k) return true;
-    }
+  constexpr bool IsIdentifier() const noexcept {
+    return Is(TokenKind::kIdentifier);
+  }
+  constexpr bool IsEOF() const noexcept { return Is(TokenKind::kEOF); }
+  constexpr bool IsUnknown() const noexcept { return Is(TokenKind::kUnknown); }
 
-    return false;
+  template <typename... Kinds>
+  constexpr bool IsOneOf(TokenKind first, Kinds... rest) const noexcept {
+    return Is(first) || (Is(rest) || ...);
   }
 
-  /// \brief Overwrites the token kind. Used by the preprocessor to promote an
-  ///        identifier token to its keyword kind after identifier lookup.
-  ///
-  /// \param kind The new token kind.
-  void SetKind(TokenKind kind) noexcept { kind_ = kind; }
+  constexpr bool IsOneOf(std::initializer_list<TokenKind> kinds) const noexcept {
+    for (TokenKind kind : kinds) {
+      if (Is(kind)) return true;
+    }
+    return false;
+  }
 
   /// \brief Overwrites the source location. Used by the TokenLexer to relocate
   ///        a macro's replacement tokens into their macro-expansion slots.
@@ -88,14 +99,19 @@ class Token {
   /// \param loc The new source location.
   void SetLocation(SourceLocation loc) noexcept { loc_ = loc; }
 
-  void SetFlag(TokenFlag flag) noexcept { flag_ |= flag; }
+  /// True when any bit in the mask is set.
+  constexpr bool HasFlag(TokenFlag mask) const noexcept {
+    return (flags_ & mask) != TokenFlag::kNone;
+  }
 
-  /// \brief Clears the given token flag.
-  ///
-  /// \param flag The token flag to clear.
-  void ClearFlag(TokenFlag flag) noexcept {
-    flag_ = static_cast<TokenFlag>(static_cast<uint8_t>(flag_) &
-                                   ~static_cast<uint8_t>(flag));
+  constexpr void SetFlag(TokenFlag flag) noexcept { flags_ |= flag; }
+  constexpr void ClearFlag(TokenFlag flag) noexcept { flags_ &= ~flag; }
+
+  constexpr void SetFlag(TokenFlag flag, bool enabled) noexcept {
+    if (enabled)
+      SetFlag(flag);
+    else
+      ClearFlag(flag);
   }
 
   /// \brief The interned identifier information for this token, or nullptr.
@@ -106,7 +122,6 @@ class Token {
   ///
   /// \return The interned identifier information for this token, or nullptr.
   IdentifierInfo* GetIdentifierInfo() const noexcept { return ident_; }
-  void SetIdentifierInfo(IdentifierInfo* info) noexcept { ident_ = info; }
 
   /// \brief Returns a view of the raw source bytes for this token. The view is
   ///        valid for the lifetime of the owning SourceManager. If
@@ -147,8 +162,13 @@ class Token {
   }
 
  private:
-  bool HasFlag(TokenFlag flag) const noexcept {
-    return (flag_ & flag) != TokenFlag::kNone;
+  friend class Preprocessor;
+
+  void BindIdentifier(IdentifierInfo& info, TokenKind kind) noexcept {
+    assert(IsIdentifier() && !ident_);
+    assert(kind == TokenKind::kIdentifier || IsKeywordKind(kind));
+    ident_ = &info;
+    kind_ = kind;
   }
 
   const char* data_ = nullptr;
@@ -156,7 +176,7 @@ class Token {
   SourceLocation loc_;
   uint32_t length_ = 0;
   TokenKind kind_ = TokenKind::kUnknown;
-  TokenFlag flag_ = TokenFlag::kNone;
+  TokenFlag flags_ = TokenFlag::kNone;
 };
 
 static_assert(std::is_trivially_copyable_v<Token>);

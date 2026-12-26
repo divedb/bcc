@@ -221,7 +221,7 @@ void Preprocessor::HandleNamedDirective(Token& directive) {
 IdentifierInfo* Preprocessor::ReadMacroName(Token& name) {
   name = cur_lexer_->Lex();
 
-  if (name.IsOneOf({TokenKind::kEod, TokenKind::kEOF})) {
+  if (name.IsOneOf(TokenKind::kEod, TokenKind::kEOF)) {
     diags_.Report(name.GetLocation(), diag::err_pp_expected_macro_name);
     DiscardDirectiveRemainder(name);
 
@@ -269,7 +269,7 @@ void Preprocessor::HandleDefineDirective(Token& /*define_tok*/) {
   bool first = true;
   bool has_paste = false;
 
-  while (!tok.IsOneOf({TokenKind::kEod, TokenKind::kEOF})) {
+  while (!tok.IsOneOf(TokenKind::kEod, TokenKind::kEOF)) {
     // Attach IdentifierInfo now so the token can be re-expanded during
     // rescanning (and parameter references resolved) without another lookup.
     if (tok.IsIdentifier()) ResolveIdentifier(tok);
@@ -301,7 +301,7 @@ bool Preprocessor::ReadMacroParameterList(MacroInfo* macro) {
   if (tok.GetKind() == TokenKind::kRParen) return true;  // F()
 
   for (;;) {
-    if (tok.IsOneOf({TokenKind::kEod, TokenKind::kEOF})) {
+    if (tok.IsOneOf(TokenKind::kEod, TokenKind::kEOF)) {
       diags_.Report(tok.GetLocation(),
                     diag::err_pp_missing_rparen_in_macro_def);
       DiscardDirectiveRemainder(tok);
@@ -368,7 +368,7 @@ bool Preprocessor::ReadMacroParameterList(MacroInfo* macro) {
       continue;
     }
 
-    if (tok.IsOneOf({TokenKind::kEod, TokenKind::kEOF})) {
+    if (tok.IsOneOf(TokenKind::kEod, TokenKind::kEOF)) {
       diags_.Report(tok.GetLocation(),
                     diag::err_pp_missing_rparen_in_macro_def);
       DiscardDirectiveRemainder(tok);
@@ -399,13 +399,13 @@ void Preprocessor::HandleUndefDirective(Token& /*undef_tok*/) {
 void Preprocessor::DiscardUntilEndOfDirective() {
   Token tok = cur_lexer_->Lex();
 
-  while (!tok.IsOneOf({TokenKind::kEod, TokenKind::kEOF})) {
+  while (!tok.IsOneOf(TokenKind::kEod, TokenKind::kEOF)) {
     tok = cur_lexer_->Lex();
   }
 }
 
 void Preprocessor::DiscardDirectiveRemainder(const Token& current) {
-  if (!current.IsOneOf({TokenKind::kEod, TokenKind::kEOF})) {
+  if (!current.IsOneOf(TokenKind::kEod, TokenKind::kEOF)) {
     DiscardUntilEndOfDirective();
   }
 }
@@ -1297,7 +1297,7 @@ void Preprocessor::HandleLineControlDirective(Token line_number,
 
   // Anchor the override at the terminating newline. A spliced directive
   // can span multiple physical lines, even when its arguments are macros.
-  while (!next.IsOneOf({TokenKind::kEod, TokenKind::kEOF})) {
+  while (!next.IsOneOf(TokenKind::kEod, TokenKind::kEOF)) {
     next = cur_lexer_->Lex();
   }
 
