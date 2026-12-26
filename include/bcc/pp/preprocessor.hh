@@ -1,5 +1,6 @@
 #pragma once
 
+#include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -480,6 +481,8 @@ class Preprocessor {
   HeaderSearch& header_search_;
   std::unique_ptr<PPCallbacks> callbacks_;
   IdentifierTable identifiers_;
+  // Appending must preserve records referenced by previously returned tokens.
+  std::deque<Token::SplicedIdentifier> spliced_identifiers_;
   ScratchBuffer scratch_;
 
   //===--------------------------------------------------------------------===//
@@ -496,6 +499,11 @@ class Preprocessor {
   /// Positions in cached_tokens_ marked by EnableBacktrackAtThisPos(), one per
   /// active (possibly nested) backtrack scope.
   std::vector<std::size_t> backtrack_positions_;
+
+  // Active and suspended TokenLexers re-enable their macros on destruction.
+  // Declare the owners first so the macro definitions outlive those lexers.
+  std::vector<std::unique_ptr<MacroInfo>> macro_infos_;
+  std::vector<std::unique_ptr<MacroDirective>> macro_directives_;
 
   /// The file currently being lexed, or null while expanding a macro.
   std::unique_ptr<PPLexer> cur_lexer_;
@@ -540,10 +548,6 @@ class Preprocessor {
 
   /// Latest #define/#undef directive per identifier (head of its history).
   std::unordered_map<const IdentifierInfo*, MacroDirective*> macros_;
-
-  /// Backing storage owning every MacroInfo / MacroDirective.
-  std::vector<std::unique_ptr<MacroInfo>> macro_infos_;
-  std::vector<std::unique_ptr<MacroDirective>> macro_directives_;
 };
 
 }  // namespace bcc

@@ -352,7 +352,9 @@ IdentifierInfo* Preprocessor::ResolveIdentifier(Token& tok) {
 
   std::string storage;
   auto& info = identifiers_.Get(tok.GetSpelling(storage));
-  tok.BindIdentifier(info, info.GetTokenKind());
+  auto* record = tok.NeedsCleaning() ? &spliced_identifiers_.emplace_back()
+                                     : nullptr;
+  tok.BindIdentifier(info, record);
   return &info;
 }
 

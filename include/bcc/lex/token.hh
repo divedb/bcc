@@ -9,11 +9,10 @@
 
 #include "bcc/basic/source_location.hh"
 #include "bcc/common/string_util.hh"
+#include "bcc/lex/identifier_info.hh"
 #include "bcc/lex/token_kind.hh"
 
 namespace bcc {
-
-class IdentifierInfo;
 
 enum class TokenFlag : uint16_t {
   kNone = 0,
@@ -45,8 +44,10 @@ inline constexpr TokenFlag& operator&=(TokenFlag& lhs, TokenFlag rhs) noexcept {
   return lhs = lhs & rhs;
 }
 
-/// A non-owning token. Copies borrow source or scratch buffers and, after
-/// identifier lookup, the preprocessor's identifier table.
+/// \brief A non-owning token that borrows source or scratch buffers.
+///
+/// Resolved tokens also borrow the preprocessor's identifier table and any
+/// records of spliced spellings. Copies do not extend these lifetimes.
 class Token {
  public:
   /// \brief Constructs an invalid token with no source location, no lexeme, and
@@ -121,26 +122,39 @@ class Token {
   /// identifier that has not yet been looked up.
   ///
   /// \return The interned identifier information for this token, or nullptr.
-  IdentifierInfo* GetIdentifierInfo() const noexcept { return ident_; }
+  IdentifierInfo* GetIdentifierInfo() const noexcept {
+    if (payload_ == Payload::kRaw) return nullptr;
+    return payload_ == Payload::kIdentifier ? ident_ : spliced_->info;
+  }
 
-  /// \brief Returns a view of the raw source bytes for this token. The view is
-  ///        valid for the lifetime of the owning SourceManager. If
-  ///        NeedsCleaning() is true, backslash-newline sequences must be
-  ///        stripped before the text is used.
+  /// \brief Returns the raw bytes, including escaped newlines.
   ///
-  /// \return A view of the raw source bytes for this token.
-  std::string_view GetLexeme() const noexcept { return {data_, length_}; }
+  /// \return A view into the identifier table for resolved, unspliced names
+  ///         or the original buffer otherwise.
+  /// \note Use \p GetLocation() to locate the occurrence in the source.
+  std::string_view GetLexeme() const noexcept {
+    if (payload_ == Payload::kRaw) return {data_, length_};
+    if (payload_ == Payload::kIdentifier) return ident_->GetName();
+    return {spliced_->data, length_};
+  }
 
-  /// Logical spelling after line splicing. The view borrows the raw source
-  /// or, when cleaning is needed, storage until its next modification.
+  /// \brief Returns the logical spelling after line splicing.
+  ///
+  /// \param storage Receives cleaned bytes if no interned name is available.
+  /// \return A view into the identifier table, source buffer or \p storage.
+  ///         A view into \p storage expires on modification or destruction.
   std::string_view GetSpelling(std::string& storage) const {
+    if (auto* info = GetIdentifierInfo()) return info->GetName();
     if (!NeedsCleaning()) return GetLexeme();
     storage = RemoveLineSplices(GetLexeme());
     return storage;
   }
 
-  /// Returns an owned spelling for callers that retain the text.
+  /// \brief Copies the logical spelling for callers that retain the text.
+  ///
+  /// \return The spelling with line splices removed.
   std::string GetSpelling() const {
+    if (auto* info = GetIdentifierInfo()) return std::string(info->GetName());
     if (!NeedsCleaning()) return std::string(GetLexeme());
     return RemoveLineSplices(GetLexeme());
   }
@@ -164,19 +178,40 @@ class Token {
  private:
   friend class Preprocessor;
 
-  void BindIdentifier(IdentifierInfo& info, TokenKind kind) noexcept {
-    assert(IsIdentifier() && !ident_);
-    assert(kind == TokenKind::kIdentifier || IsKeywordKind(kind));
-    ident_ = &info;
-    kind_ = kind;
+  // Only spliced identifiers need both the original bytes and an interned
+  // name. Their records are owned by the preprocessor and shared by copies.
+  struct SplicedIdentifier {
+    IdentifierInfo* info;
+    const char* data;
+  };
+
+  void BindIdentifier(IdentifierInfo& info, SplicedIdentifier* record) noexcept {
+    assert(IsIdentifier() && payload_ == Payload::kRaw);
+    assert(NeedsCleaning() == (record != nullptr));
+    if (record) {
+      *record = {&info, data_};
+      spliced_ = record;
+      payload_ = Payload::kSplicedIdentifier;
+    } else {
+      assert(info.GetName() == GetLexeme());
+      ident_ = &info;
+      payload_ = Payload::kIdentifier;
+    }
+    kind_ = info.GetTokenKind();
   }
 
-  const char* data_ = nullptr;
-  IdentifierInfo* ident_ = nullptr;
+  // Keep the union tag independent of mutable flags and keyword promotion.
+  enum class Payload : uint8_t { kRaw, kIdentifier, kSplicedIdentifier };
+  union {
+    const char* data_ = nullptr;
+    IdentifierInfo* ident_;
+    const SplicedIdentifier* spliced_;
+  };
   SourceLocation loc_;
   uint32_t length_ = 0;
   TokenKind kind_ = TokenKind::kUnknown;
   TokenFlag flags_ = TokenFlag::kNone;
+  Payload payload_ = Payload::kRaw;
 };
 
 static_assert(std::is_trivially_copyable_v<Token>);
