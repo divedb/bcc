@@ -446,7 +446,7 @@ Token BufferedLexer::LexDelimitedLiteral(Cursor cursor, TokenKind kind,
     if (ch.IsInvalidUTF8()) continue;
 
     if (ch.codepoint == '\\') {
-      if (!cursor.AtEnd()) cursor.Next();
+      if (!cursor.AtEnd()) (void)cursor.Next();
 
       continue;
     }

@@ -38,7 +38,7 @@ class Cursor {
   explicit Cursor(std::string_view buffer) noexcept
       : begin_(buffer.data()),
         end_(buffer.data() + buffer.size()),
-        current_(buffer.data()) {};
+        current_(buffer.data()) {}
 
   /// \brief Decodes the next Unicode code point and advances the cursor.
   ///
@@ -54,7 +54,7 @@ class Cursor {
   /// Advance() call to make progress.
   ///
   /// \return The decoded Unicode code point, kEOF, or kInvalid.
-  DecodedChar Next() noexcept;
+  [[nodiscard]] DecodedChar Next() noexcept;
 
   /// \brief Advances the cursor by \p n raw bytes without decoding.
   ///
@@ -105,9 +105,9 @@ class Cursor {
     while (auto length = LineSpliceLength(current_, end_)) current_ += length;
   }
 
-  const char* begin_;
-  const char* end_;
-  const char* current_;
+  const char* begin_ = nullptr;
+  const char* end_ = nullptr;
+  const char* current_ = nullptr;
 };
 
 }  // namespace bcc
