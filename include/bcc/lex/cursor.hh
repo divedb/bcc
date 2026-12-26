@@ -16,22 +16,13 @@ namespace bcc {
 /// code point (which never exceeds U+10FFFF), so IsValid() is a single
 /// comparison.
 struct DecodedChar {
-  /// The decoded code point, or one of the kEOF / kInvalid sentinels.
   uint32_t codepoint;
 
-  /// \brief True at end of input.
   bool IsEOF() const noexcept { return codepoint == kEOF; }
-
-  /// \brief True for a rejected UTF-8 sequence.
   bool IsInvalidUTF8() const noexcept { return codepoint == kInvalid; }
-
-  /// \brief True for a successfully decoded code point.
   bool IsValid() const noexcept { return codepoint < kEOF; }
 
-  /// Sentinel returned at end of input.
   static constexpr uint32_t kEOF = 0xFFFF'FFFE;
-
-  /// Sentinel returned for a rejected UTF-8 sequence.
   static constexpr uint32_t kInvalid = 0xFFFF'FFFF;
 };
 
@@ -44,7 +35,6 @@ struct DecodedChar {
 /// and committing the copy only when a token is complete.
 class Cursor {
  public:
-  /// \brief Constructs a cursor positioned at the start of \p buffer.
   explicit Cursor(std::string_view buffer) noexcept
       : begin_(buffer.data()),
         end_(buffer.data() + buffer.size()),
@@ -79,20 +69,13 @@ class Cursor {
     current_ += n;
   }
 
-  /// \brief True if the cursor has reached the end of the buffer.
   bool AtEnd() const noexcept { return current_ >= end_; }
 
-  /// \brief The start of the buffer.
   const char* Begin() const noexcept { return begin_; }
-
-  /// \brief One past the last byte of the buffer.
   const char* End() const noexcept { return end_; }
-
-  /// \brief The current read position.
   const char* Current() const noexcept { return current_; }
 
  private:
-  /// \brief The number of bytes between the current position and the end.
   std::size_t Remaining() const noexcept {
     return static_cast<std::size_t>(end_ - current_);
   }
@@ -122,9 +105,9 @@ class Cursor {
     while (auto length = LineSpliceLength(current_, end_)) current_ += length;
   }
 
-  const char* begin_;    ///< Start of the buffer.
-  const char* end_;      ///< One past the last byte of the buffer.
-  const char* current_;  ///< Current read position.
+  const char* begin_;
+  const char* end_;
+  const char* current_;
 };
 
 }  // namespace bcc

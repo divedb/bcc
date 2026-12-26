@@ -10,6 +10,11 @@ Rust doc comments — one `///` per line, never `/** ... */` blocks.
 
 - Every public class, function, method, and non-trivial enum/constant in a
   header carries a doc comment starting with `\brief`.
+- Skip the doc comment when the declaration is self-evident: trivial
+  accessors (`Begin()`, `End()`, `AtEnd()`), predicates that merely restate
+  their name (`IsEOF()`, `IsValid()`), and fields or constants whose name
+  already says what they hold. Document behavior and contracts, not the
+  obvious — a `/// \brief` that just repeats the identifier is noise.
 - Write the `\brief` as an imperative or descriptive sentence fragment that
   completes "This function/class ...". Keep it to one line when possible;
   continuation lines align under the first text column.
