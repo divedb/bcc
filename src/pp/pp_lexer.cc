@@ -18,7 +18,7 @@ Token PPLexer::MakeEodToken(const Token& trivia) noexcept {
     while (auto length = LineSpliceLength(raw.data(), end)) {
       raw.remove_prefix(length);
     }
-    auto skipped = static_cast<uint32_t>(trivia.GetLexeme().size() - raw.size());
+    auto skipped = static_cast<uint32_t>(trivia.GetLength() - raw.size());
     loc = SourceLocation(loc.GetOffset() + skipped);
   }
   return Token{loc, TokenKind::kEod, raw.data(), 0u};

@@ -196,7 +196,7 @@ SourceLocation ComputeInvocationEnd(SourceManager& sm, const Token& name) {
   auto [fid, offset] = sm.GetDecomposedLoc(start);
 
   return sm.GetLocForOffset(
-      fid, offset + static_cast<uint32_t>(name.GetLexeme().size()));
+      fid, offset + name.GetLength());
 }
 
 }  // namespace
@@ -891,7 +891,7 @@ void TokenLexer::AppendOrPaste(std::vector<Token>& out,
 std::optional<Token> TokenLexer::PasteTokens(const Token& lhs,
                                              const Token& rhs) {
   std::string text;
-  text.reserve(lhs.GetLexeme().size() + rhs.GetLexeme().size());
+  text.reserve(static_cast<std::size_t>(lhs.GetLength()) + rhs.GetLength());
   std::string storage;
   text += lhs.GetSpelling(storage);
   text += rhs.GetSpelling(storage);
@@ -906,7 +906,7 @@ std::optional<Token> TokenLexer::PasteTokens(const Token& lhs,
   Token second = lexer.NextToken();
 
   if (second.GetKind() != TokenKind::kEOF ||
-      first.GetLexeme().size() != text.size()) {
+      first.GetLength() != text.size()) {
     return std::nullopt;
   }
 

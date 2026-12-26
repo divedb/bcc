@@ -243,7 +243,7 @@ class TextPrinter {
       }
     }
     last_comment_fid_ = fid;
-    last_comment_end_ = off + tok.GetLexeme().size();
+    last_comment_end_ = off + tok.GetLength();
   }
 
   void EnsureEmittedSize() {

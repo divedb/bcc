@@ -1,7 +1,10 @@
 #pragma once
 
+#include <cstdint>
+#include <initializer_list>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 #include "bcc/basic/source_location.hh"
 #include "bcc/common/string_util.hh"
@@ -37,13 +40,7 @@ class Token {
  public:
   /// \brief Constructs an invalid token with no source location, no lexeme, and
   ///        kUnknown kind.
-  Token() noexcept
-      : data_(nullptr),
-        loc_(),
-        length_(0),
-        ident_(nullptr),
-        kind_(TokenKind::kUnknown),
-        flag_(TokenFlag::kNone) {}
+  Token() noexcept = default;
 
   /// \brief Constructs a token with the given properties.
   ///
@@ -56,10 +53,12 @@ class Token {
   ///               sequences (see NeedsCleaning()).
   /// \param flag   Initial token flags.
   Token(SourceLocation loc, TokenKind kind, const char* data, uint32_t length,
-        TokenFlag flag = TokenFlag::kNone)
+        TokenFlag flag = TokenFlag::kNone) noexcept
       : data_(data), loc_(loc), length_(length), kind_(kind), flag_(flag) {}
 
   SourceLocation GetLocation() const noexcept { return loc_; }
+  /// Raw byte count, including escaped newlines.
+  uint32_t GetLength() const noexcept { return length_; }
   TokenKind GetKind() const noexcept { return kind_; }
 
   bool IsIdentifier() const noexcept { return kind_ == TokenKind::kIdentifier; }
@@ -152,22 +151,15 @@ class Token {
     return (flag_ & flag) != TokenFlag::kNone;
   }
 
-  /// The source location of the first byte of this token's raw source text.
-  SourceLocation loc_;
-
-  /// Pointer into the owning SourceManager's buffer at the first byte of this
-  /// token's raw source text. Not null-terminated.
-  const char* data_;
-
-  /// The number of raw source bytes, including any backslash-newline sequences
-  /// (see NeedsCleaning()).
-  uint32_t length_;
-
-  /// The interned identifier information for this token, or nullptr.
+  const char* data_ = nullptr;
   IdentifierInfo* ident_ = nullptr;
-
-  TokenKind kind_;
-  TokenFlag flag_;
+  SourceLocation loc_;
+  uint32_t length_ = 0;
+  TokenKind kind_ = TokenKind::kUnknown;
+  TokenFlag flag_ = TokenFlag::kNone;
 };
+
+static_assert(std::is_trivially_copyable_v<Token>);
+static_assert(std::is_trivially_destructible_v<Token>);
 
 }  // namespace bcc

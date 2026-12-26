@@ -9,6 +9,8 @@
 namespace bcc {
 namespace {
 
+static_assert(sizeof(void*) != 8 || sizeof(Token) <= 32);
+
 struct ExpectedToken {
   TokenKind kind;
   std::string_view lexeme;
@@ -37,6 +39,7 @@ class BufferedLexerTest : public ::testing::Test {
   void ExpectToken(const Token& token, const ExpectedToken& expected) {
     EXPECT_EQ(token.GetKind(), expected.kind);
     EXPECT_EQ(token.GetLexeme(), expected.lexeme);
+    EXPECT_EQ(token.GetLength(), expected.lexeme.size());
     EXPECT_EQ(token.GetLocation().GetOffset() - base_, expected.offset);
     EXPECT_EQ(token.IsStartOfLine(), expected.start_of_line);
     EXPECT_EQ(token.HasLeadingSpace(), expected.leading_space);
