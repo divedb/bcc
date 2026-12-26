@@ -165,6 +165,13 @@ class PPLexer {
     lexer_.SetLeadingEmptyMacroForNext();
   }
 
+  /// \brief Marks this lexer as a synthesized _Pragma scratch buffer. When it
+  ///        ends, the token produced after it starts a new line, as if the
+  ///        re-emitted "#pragma" sequence had been a real directive line.
+  void SetIsPragmaScratch() noexcept { is_pragma_scratch_ = true; }
+
+  bool IsPragmaScratch() const noexcept { return is_pragma_scratch_; }
+
   /// \brief The include-guard controlling-macro detector for this file.
   MultipleIncludeOpt& GetMIOpt() noexcept { return mio_; }
 
@@ -231,6 +238,7 @@ class PPLexer {
   FileID fid_;
   MultipleIncludeOpt mio_;
   bool parsing_preprocessor_directive_ = false;
+  bool is_pragma_scratch_ = false;
   std::vector<PPConditionalInfo> conditional_stack_;
 };
 

@@ -973,26 +973,14 @@ bool Preprocessor::HandlePragmaOperator(Token& tok) {
   FileID fid = sm_.CreateFileID("<_Pragma>", src, tok.GetLocation());
   auto pragma_lexer = std::make_unique<PPLexer>(sm_, fid, &diags_);
 
-  std::unique_ptr<PPLexer> saved = std::move(cur_lexer_);
+  // Run the synthesized "#pragma ..." line as an ordinary source lexer on
+  // the include stack, like an #include: directive handlers read it through
+  // the normal token callback, and at EOF the stack machinery pops back to
+  // the suspended stream — file or token — on its own.
+  pragma_lexer->SetIsPragmaScratch();
+  PushIncludeMacroStack();
   cur_lexer_ = std::move(pragma_lexer);
-
-  Token hash = cur_lexer_->Lex();
-
-  if (hash.GetKind() == TokenKind::kHash && hash.IsStartOfLine()) {
-    HandleDirective(hash);
-  }
-
-  // Restore the real file lexer. If the pragma re-emitted tokens, the scratch
-  // lexer was pushed onto the include stack — replace it there so the stream
-  // resumes into the real file.
-  if (cur_token_lexer_) {
-    if (!include_macro_stack_.empty()) {
-      include_macro_stack_.back().lexer = std::move(saved);
-    }
-    cur_lexer_.reset();
-  } else {
-    cur_lexer_ = std::move(saved);
-  }
+  cur_lexer_callback_ = &CLK_Lexer;
   return true;
 }
 

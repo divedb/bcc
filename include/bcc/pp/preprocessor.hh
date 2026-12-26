@@ -511,6 +511,11 @@ class Preprocessor {
   /// Suspended lexers, innermost last. Does not include the current lexer.
   std::vector<IncludeStackInfo> include_macro_stack_;
 
+  /// Set when a _Pragma scratch lexer is popped at EOF; the next produced
+  /// non-EOF token gets kStartOfLine | kLeadingSpace, since a re-emitted
+  /// "#pragma" sequence acts as a complete directive line.
+  bool pending_line_break_ = false;
+
   /// Monotonic source of __COUNTER__ values.
   unsigned counter_ = 0;
 

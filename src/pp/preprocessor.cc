@@ -203,6 +203,18 @@ Token Preprocessor::LexImpl() {
 
   while (!cur_lexer_callback_(*this, result));
 
+  if (pending_line_break_ && !result.Is(TokenKind::kEOF) &&
+      !result.Is(TokenKind::kEod)) {
+    // If the token is not already at the start of a line, the re-emitted
+    // "#pragma" sequence pushes it onto a fresh line preceded by a space,
+    // matching clang's -E output.
+    if (!result.IsStartOfLine()) {
+      result.SetFlag(TokenFlag::kStartOfLine | TokenFlag::kLeadingSpace);
+    }
+
+    pending_line_break_ = false;
+  }
+
   return result;
 }
 
@@ -342,9 +354,16 @@ bool Preprocessor::HandleEndOfFile(const Token& eof_tok, Token& result) {
   if (!include_macro_stack_.empty()) {
     // Resume the file that #included this one; re-dispatch so its lexer runs.
     FileID exited_fid = cur_lexer_->GetFileID();
+    const bool was_pragma_scratch = cur_lexer_->IsPragmaScratch();
     PopIncludeMacroStack();
 
-    if (callbacks_) {
+    // A _Pragma scratch buffer acts as a complete directive line: the token
+    // after the re-emitted "#pragma" sequence starts a new line.
+    pending_line_break_ = pending_line_break_ || was_pragma_scratch;
+
+    // The resumed stream may be a token lexer (no file) — e.g. a _Pragma
+    // scratch buffer ending inside a macro expansion.
+    if (callbacks_ && cur_lexer_) {
       callbacks_->FileChanged(sm_.GetLocForStartOfFile(cur_lexer_->GetFileID()),
                               PPCallbacks::FileChangeReason::kExitFile,
                               exited_fid, GetCurrentFileCharacteristic());
