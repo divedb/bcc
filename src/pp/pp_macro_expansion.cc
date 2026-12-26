@@ -89,7 +89,6 @@ void Preprocessor::ForEachDefinedMacro(
 
 IdentifierInfo* Preprocessor::RegisterBuiltin(const char* name) {
   IdentifierInfo& ii = identifiers_.Get(name);
-  ii.SetIsBuiltinMacro(true);
   MacroInfo* macro = AllocateMacroInfo(SourceLocation{});
   macro->SetIsBuiltinMacro(true);
   AppendDefMacroDirective(&ii, macro, SourceLocation{});
@@ -317,7 +316,7 @@ bool Preprocessor::HandleIdentifier(Token& tok) {
   // Check for poisoned identifiers before attempting macro expansion.
   IdentifierInfo* ii = tok.GetIdentifierInfo();
 
-  if (ii != nullptr && poisoned_identifiers_.count(ii) > 0) {
+  if (ii != nullptr && ii->IsPoisoned()) {
     diags_.Report(tok.GetLocation(), diag::err_pp_poisoned_macro)
         << ii->GetName();
     // Do not expand; the token is still produced.

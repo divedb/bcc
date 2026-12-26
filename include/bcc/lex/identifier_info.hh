@@ -46,9 +46,12 @@ class IdentifierInfo {
     has_macro_definition_ = value;
   }
 
-  /// \brief True if this names a builtin macro (e.g. __LINE__, __FILE__).
-  bool IsBuiltinMacro() const noexcept { return is_builtin_macro_; }
-  void SetIsBuiltinMacro(bool value) noexcept { is_builtin_macro_ = value; }
+  /// \brief True if this identifier was poisoned by `#pragma GCC poison`.
+  ///
+  /// A poisoned identifier may never be macro-expanded, used in #ifdef /
+  /// #if defined, or appear as a token. Poisoning is irreversible.
+  bool IsPoisoned() const noexcept { return is_poisoned_; }
+  void SetPoisoned() noexcept { is_poisoned_ = true; }
 
  private:
   friend class IdentifierTable;
@@ -57,7 +60,7 @@ class IdentifierInfo {
   TokenKind token_kind_ = TokenKind::kIdentifier;
   PPKeyword pp_keyword_{};  // PPKeyword::kNotKeyword
   bool has_macro_definition_ = false;
-  bool is_builtin_macro_ = false;
+  bool is_poisoned_ = false;
 };
 
 }  // namespace bcc

@@ -262,7 +262,7 @@ void Preprocessor::Backtrack() {
 
 bool Preprocessor::CheckPoisonedIdentifier(const IdentifierInfo* ii,
                                            SourceLocation loc) {
-  if (ii != nullptr && poisoned_identifiers_.count(ii) > 0) {
+  if (ii != nullptr && ii->IsPoisoned()) {
     diags_.Report(loc, diag::err_pp_poisoned_macro) << ii->GetName();
     return true;
   }

@@ -23,11 +23,11 @@ IdentifierInfo& IdentifierTable::Get(std::string_view name) {
 
 void IdentifierTable::AddKeywords() {
   // C keywords occupy the contiguous range [kFirstKeyword, kLastKeyword], and
-  // TokenKindName() yields each keyword's exact spelling.
+  // TokenKindSpelling() yields each keyword's exact spelling.
   for (auto v = static_cast<uint16_t>(kFirstKeyword);
        v <= static_cast<uint16_t>(kLastKeyword); ++v) {
     auto kind = static_cast<TokenKind>(v);
-    Get(TokenKindName(kind)).token_kind_ = kind;
+    Get(TokenKindSpelling(kind)).token_kind_ = kind;
   }
 
   // Preprocessor keywords. Some spellings (e.g. "if", "else") were already

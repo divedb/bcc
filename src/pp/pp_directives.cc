@@ -1015,7 +1015,7 @@ void Preprocessor::HandlePragmaPoison(Token& /*pragma_tok*/) {
       diags_.Report(tok.GetLocation(), diag::warn_pp_poison_after_define);
     }
 
-    poisoned_identifiers_.insert(ii);
+    ii->SetPoisoned();
   }
 }
 

@@ -3,7 +3,6 @@
 #include <functional>
 #include <memory>
 #include <optional>
-#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -532,11 +531,6 @@ class Preprocessor {
   IdentifierInfo* ident_file_name_ = nullptr;
   IdentifierInfo* ident_timestamp_ = nullptr;
   IdentifierInfo* ident_pragma_ = nullptr;
-
-  /// Identifiers poisoned by `#pragma GCC poison`. A poisoned identifier may
-  /// never be macro-expanded, used in `#ifdef`, `#if defined`, or appear as a
-  /// token.
-  std::set<const IdentifierInfo*> poisoned_identifiers_;
 
   /// Macro stack for `#pragma push_macro` / `#pragma pop_macro`.
   /// Maps identifier name -> stack of MacroDirective* snapshots.
