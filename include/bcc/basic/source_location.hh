@@ -32,6 +32,13 @@ struct SourceLocation {
   /// \return The raw offset with the kMacroFlag bit cleared.
   uint32_t GetOffset() const noexcept { return raw_ & ~kMacroFlag; }
 
+  /// \return A SourceLocation \p offset bytes after this one, preserving the
+  ///         kMacroFlag bit. This is the raw encoding of Clang's
+  ///         SourceLocation::getLocWithOffset.
+  constexpr SourceLocation AdvancedBy(uint32_t offset) const noexcept {
+    return SourceLocation(raw_ + offset);
+  }
+
   bool operator==(const SourceLocation&) const noexcept = default;
 
  private:

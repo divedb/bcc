@@ -17,7 +17,7 @@ TEST(TokenTest, KindPredicatesAndFlags) {
   EXPECT_FALSE(token.IsEOF());
   EXPECT_TRUE(token.IsNot(TokenKind::kIdentifier));
   EXPECT_TRUE(token.IsOneOf(TokenKind::kEOF, TokenKind::kUnknown));
-  EXPECT_FALSE(token.IsOneOf({TokenKind::kEOF, TokenKind::kIdentifier}));
+  EXPECT_FALSE(token.IsOneOf(TokenKind::kEOF, TokenKind::kIdentifier));
 
   token.SetFlag(TokenFlag::kStartOfLine | TokenFlag::kLeadingSpace);
   token.SetFlag(TokenFlag::kLeadingSpace, false);

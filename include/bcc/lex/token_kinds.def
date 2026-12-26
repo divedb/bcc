@@ -1,0 +1,168 @@
+//===- token_kinds.def - bcc token kind definitions ------------*- C++ -*-===//
+//
+// The single source of truth for token kinds, in the style of Clang's
+// TokenKinds.def. Include this file with the macros of interest defined;
+// each expands the table into a different shape (enum members, name tables,
+// the lexer's punctuator-spelling table).
+//
+//   KEYWORD(id, spelling)          — C keywords. They must remain contiguous
+//                                    at the front of the enum: the range
+//                                    [kFirstKeyword, kLastKeyword] drives
+//                                    IdentifierTable seeding and
+//                                    IsKeywordKind.
+//   PUNCTUATOR(id, spelling, name) — Punctuators, in maximal-munch order:
+//                                    every spelling precedes all spellings it
+//                                    is a proper prefix of, so the lexer can
+//                                    take the first table match.
+//   TOK(id, name)                  — All other token kinds (identifiers,
+//                                    literals, trivia, pp-only kinds).
+//
+//===----------------------------------------------------------------------===//
+
+#ifndef KEYWORD
+#define KEYWORD(id, spelling)
+#endif
+#ifndef PUNCTUATOR
+#define PUNCTUATOR(id, spelling, name)
+#endif
+#ifndef TOK
+#define TOK(id, name)
+#endif
+
+//===----------------------------------------------------------------------===//
+// Keywords (must stay contiguous and first in the enum)
+//===----------------------------------------------------------------------===//
+
+KEYWORD(kAuto, "auto")
+KEYWORD(kBreak, "break")
+KEYWORD(kCase, "case")
+KEYWORD(kChar, "char")
+KEYWORD(kConst, "const")
+KEYWORD(kContinue, "continue")
+KEYWORD(kDefault, "default")
+KEYWORD(kDo, "do")
+KEYWORD(kDouble, "double")
+KEYWORD(kElse, "else")
+KEYWORD(kEnum, "enum")
+KEYWORD(kExtern, "extern")
+KEYWORD(kFloat, "float")
+KEYWORD(kFor, "for")
+KEYWORD(kGoto, "goto")
+KEYWORD(kIf, "if")
+KEYWORD(kInline, "inline")
+KEYWORD(kInt, "int")
+KEYWORD(kLong, "long")
+KEYWORD(kRegister, "register")
+KEYWORD(kRestrict, "restrict")
+KEYWORD(kReturn, "return")
+KEYWORD(kShort, "short")
+KEYWORD(kSigned, "signed")
+KEYWORD(kSizeof, "sizeof")
+KEYWORD(kStatic, "static")
+KEYWORD(kStruct, "struct")
+KEYWORD(kSwitch, "switch")
+KEYWORD(kTypedef, "typedef")
+KEYWORD(kUnion, "union")
+KEYWORD(kUnsigned, "unsigned")
+KEYWORD(kVoid, "void")
+KEYWORD(kVolatile, "volatile")
+KEYWORD(kWhile, "while")
+KEYWORD(kAlignas, "_Alignas")
+KEYWORD(kAlignof, "_Alignof")
+KEYWORD(kAtomic, "_Atomic")
+KEYWORD(kBool, "_Bool")
+KEYWORD(kComplex, "_Complex")
+KEYWORD(kGeneric, "_Generic")
+KEYWORD(kImaginary, "_Imaginary")
+KEYWORD(kNoreturn, "_Noreturn")
+KEYWORD(kStaticAssert, "_Static_assert")
+KEYWORD(kThreadLocal, "_Thread_local")
+KEYWORD(kGnuAttribute, "__attribute__")
+KEYWORD(kGnuAttributeAlt, "__attribute")  // GCC's short spelling
+
+//===----------------------------------------------------------------------===//
+// Punctuators (maximal-munch order: prefixes follow their longer spellings)
+//===----------------------------------------------------------------------===//
+
+PUNCTUATOR(kEllipsis, "...", "ellipsis")
+PUNCTUATOR(kLessLessEqual, "<<=", "lesslessequal")
+PUNCTUATOR(kGreaterGreaterEqual, ">>=", "greatergreaterequal")
+PUNCTUATOR(kArrow, "->", "arrow")
+PUNCTUATOR(kPlusPlus, "++", "plusplus")
+PUNCTUATOR(kMinusMinus, "--", "minusminus")
+PUNCTUATOR(kLessLess, "<<", "lessless")
+PUNCTUATOR(kGreaterGreater, ">>", "greatergreater")
+PUNCTUATOR(kLessEqual, "<=", "lessequal")
+PUNCTUATOR(kGreaterEqual, ">=", "greaterequal")
+PUNCTUATOR(kEqualEqual, "==", "equalequal")
+PUNCTUATOR(kExclaimEqual, "!=", "exclaimequal")
+PUNCTUATOR(kAmpAmp, "&&", "ampamp")
+PUNCTUATOR(kPipePipe, "||", "pipepipe")
+PUNCTUATOR(kStarEqual, "*=", "starequal")
+PUNCTUATOR(kSlashEqual, "/=", "slashequal")
+PUNCTUATOR(kPercentEqual, "%=", "percentequal")
+PUNCTUATOR(kPlusEqual, "+=", "plusequal")
+PUNCTUATOR(kMinusEqual, "-=", "minusequal")
+PUNCTUATOR(kAmpEqual, "&=", "ampequal")
+PUNCTUATOR(kCaretEqual, "^=", "caretequal")
+PUNCTUATOR(kPipeEqual, "|=", "pipeequal")
+PUNCTUATOR(kHashHash, "##", "hashhash")
+PUNCTUATOR(kLSquare, "[", "l_square")
+PUNCTUATOR(kRSquare, "]", "r_square")
+PUNCTUATOR(kLParen, "(", "l_paren")
+PUNCTUATOR(kRParen, ")", "r_paren")
+PUNCTUATOR(kLBrace, "{", "l_brace")
+PUNCTUATOR(kRBrace, "}", "r_brace")
+PUNCTUATOR(kPeriod, ".", "period")
+PUNCTUATOR(kAmp, "&", "amp")
+PUNCTUATOR(kStar, "*", "star")
+PUNCTUATOR(kPlus, "+", "plus")
+PUNCTUATOR(kMinus, "-", "minus")
+PUNCTUATOR(kTilde, "~", "tilde")
+PUNCTUATOR(kExclaim, "!", "exclaim")
+PUNCTUATOR(kSlash, "/", "slash")
+PUNCTUATOR(kPercent, "%", "percent")
+PUNCTUATOR(kLess, "<", "less")
+PUNCTUATOR(kGreater, ">", "greater")
+PUNCTUATOR(kCaret, "^", "caret")
+PUNCTUATOR(kPipe, "|", "pipe")
+PUNCTUATOR(kQuestion, "?", "question")
+PUNCTUATOR(kColon, ":", "colon")
+PUNCTUATOR(kSemi, ";", "semi")
+PUNCTUATOR(kEqual, "=", "equal")
+PUNCTUATOR(kComma, ",", "comma")
+PUNCTUATOR(kHash, "#", "hash")
+
+//===----------------------------------------------------------------------===//
+// Other token kinds
+//===----------------------------------------------------------------------===//
+
+TOK(kIdentifier, "identifier")
+
+TOK(kCharConstant, "char_constant")       // 'a'
+TOK(kWideCharConstant, "wide_char_constant")   // L'a'
+TOK(kUtf16CharConstant, "utf16_char_constant") // u'a'
+TOK(kUtf32CharConstant, "utf32_char_constant") // U'a'
+
+TOK(kStringLiteral, "string_literal")          // "abc"
+TOK(kUtf8StringLiteral, "utf8_string_literal")   // u8"abc"
+TOK(kUtf16StringLiteral, "utf16_string_literal") // u"abc"
+TOK(kUtf32StringLiteral, "utf32_string_literal") // U"abc"
+TOK(kWideStringLiteral, "wide_string_literal")   // L"abc"
+
+TOK(kNumericConstant, "numeric_constant")  // pp-number
+
+TOK(kNewLine, "newline")      // '\n'
+TOK(kWhitespace, "whitespace")  // ' ', '\t', '\v', '\f'
+TOK(kComment, "comment")      // // comment or /* comment */
+
+// Preprocessor-only tokens.
+TOK(kHeaderName, "header_name")  // <stdio.h> or "foo.h" in #include
+TOK(kEod, "eod")                 // end of a preprocessing directive
+
+TOK(kUnknown, "unknown")  // any unrecognized token
+TOK(kEOF, "eof")          // end of file/input
+
+#undef KEYWORD
+#undef PUNCTUATOR
+#undef TOK

@@ -1,6 +1,5 @@
 #pragma once
 
-#include <deque>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -481,8 +480,6 @@ class Preprocessor {
   HeaderSearch& header_search_;
   std::unique_ptr<PPCallbacks> callbacks_;
   IdentifierTable identifiers_;
-  // Appending must preserve records referenced by previously returned tokens.
-  std::deque<Token::SplicedIdentifier> spliced_identifiers_;
   ScratchBuffer scratch_;
 
   //===--------------------------------------------------------------------===//

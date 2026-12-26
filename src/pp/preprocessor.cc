@@ -157,10 +157,14 @@ void Preprocessor::RemoveTopOfLexerStack() {
   // space before EMPTY → the `;` inherits it).
   bool restore_leading = false;
   bool restore_sol = false;
+  bool restore_empty_macro = false;
 
   if (cur_token_lexer_ && !cur_token_lexer_->IsStream()) {
     restore_leading = cur_token_lexer_->HasUnconsumedLeadingSpace();
     restore_sol = cur_token_lexer_->HasUnconsumedStartOfLine();
+    // A macro expansion that produced no tokens flags whatever follows it
+    // (Clang's TokenFlags::LeadingEmptyMacro).
+    restore_empty_macro = cur_token_lexer_->NumTokens() == 0;
   }
 
   // Destroy the exhausted token lexer first: its destructor re-enables the
@@ -178,6 +182,14 @@ void Preprocessor::RemoveTopOfLexerStack() {
 
   if (restore_sol && cur_token_lexer_) {
     cur_token_lexer_->InheritStartOfLineForNext();
+  }
+
+  if (restore_empty_macro) {
+    if (cur_token_lexer_) {
+      cur_token_lexer_->InheritLeadingEmptyMacroForNext();
+    } else if (cur_lexer_) {
+      cur_lexer_->SetLeadingEmptyMacroForNext();
+    }
   }
 }
 
@@ -352,9 +364,7 @@ IdentifierInfo* Preprocessor::ResolveIdentifier(Token& tok) {
 
   std::string storage;
   auto& info = identifiers_.Get(tok.GetSpelling(storage));
-  auto* record = tok.NeedsCleaning() ? &spliced_identifiers_.emplace_back()
-                                     : nullptr;
-  tok.BindIdentifier(info, record);
+  tok.BindIdentifier(info);
   return &info;
 }
 

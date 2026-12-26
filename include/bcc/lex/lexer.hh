@@ -40,6 +40,12 @@ class BufferedLexer {
   /// \brief Sets the leading-space flag that will be applied to the next token.
   void SetHasLeadingSpace(bool v) noexcept { has_leading_space_ = v; }
 
+  /// \brief Marks the next token as following a macro invocation that
+  ///        expanded to nothing (Clang's TokenFlags::LeadingEmptyMacro).
+  void SetLeadingEmptyMacroForNext() noexcept {
+    leading_empty_macro_next_ = true;
+  }
+
  private:
   friend class PPLexer;
 
@@ -56,7 +62,7 @@ class BufferedLexer {
   Token LexNumericConstant(Cursor cursor) noexcept;
   Token LexPPNumberOrPeriod(Cursor cursor, uint32_t lead) noexcept;
   Token LexPunctuator(Cursor cursor, uint32_t lead) noexcept;
-  Token LexIdentifier(Cursor cursor) noexcept;
+  Token LexIdentifier(Cursor cursor, bool has_ucn = false) noexcept;
   Token LexDelimitedLiteral(Cursor cursor, TokenKind kind,
                             char delimiter) noexcept;
   Token LexDelimitedLiteralOrIdentifier(Cursor cursor, uint32_t lead) noexcept;
@@ -101,6 +107,8 @@ class BufferedLexer {
   TokenFlag current_token_flags_;
   bool is_at_start_of_line_;
   bool has_leading_space_;
+  /// Set by SetLeadingEmptyMacroForNext(); folded into the next token's flags.
+  bool leading_empty_macro_next_ = false;
 };
 
 }  // namespace bcc

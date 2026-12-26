@@ -13,6 +13,7 @@
 #include "bcc/basic/file_id.hh"
 #include "bcc/basic/presumed_loc.hh"
 #include "bcc/basic/source_manager.hh"
+#include "bcc/common/string_util.hh"
 #include "bcc/lex/token.hh"
 #include "bcc/lex/token_kind.hh"
 #include "bcc/pp/macro_info.hh"
@@ -210,7 +211,12 @@ class TextPrinter {
     FlushDefinesUpTo(file, line);
 
     std::string storage;
-    os_ << tok.GetSpelling(storage);
+    if (tok.HasUCN() && tok.IsIdentifier()) {
+      // Clang decodes UCNs to UTF-8 when printing identifiers in -E output.
+      os_ << bcc::DecodeIdentifierUCNs(tok.GetSpelling(storage));
+    } else {
+      os_ << tok.GetSpelling(storage);
+    }
     line_ = line;
     file_ = file;
     first_ = false;

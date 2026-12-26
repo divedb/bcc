@@ -182,7 +182,8 @@ BufferedLexer::BufferedLexer(SourceManager& sm, FileID fid,
       cursor_(sm.GetBufferData(fid)),
       current_token_flags_(TokenFlag::kNone),
       is_at_start_of_line_(true),
-      has_leading_space_(false) {}
+      has_leading_space_(false),
+      leading_empty_macro_next_(false) {}
 
 Token BufferedLexer::NextToken() { return Lex(false); }
 
@@ -217,6 +218,10 @@ void BufferedLexer::InitializeTokenFlags() noexcept {
 
   if (is_at_start_of_line_) current_token_flags_ |= TokenFlag::kStartOfLine;
   if (has_leading_space_) current_token_flags_ |= TokenFlag::kLeadingSpace;
+  if (leading_empty_macro_next_) {
+    current_token_flags_ |= TokenFlag::kLeadingEmptyMacro;
+    leading_empty_macro_next_ = false;
+  }
 
   cursor_.ResetLineSpliceFlag();
 }
@@ -351,55 +356,11 @@ Token BufferedLexer::LexPunctuator(Cursor cursor, uint32_t lead) noexcept {
     TokenKind kind;
   };
 
+  // Generated from token_kinds.def in maximal-munch order: the first table
+  // entry whose whole spelling matches is the token to produce.
   static constexpr PunctuatorSpelling kPunctuators[] = {
-      {"...", TokenKind::kEllipsis},
-      {"<<=", TokenKind::kLessLessEqual},
-      {">>=", TokenKind::kGreaterGreaterEqual},
-      {"->", TokenKind::kArrow},
-      {"++", TokenKind::kPlusPlus},
-      {"--", TokenKind::kMinusMinus},
-      {"<<", TokenKind::kLessLess},
-      {">>", TokenKind::kGreaterGreater},
-      {"<=", TokenKind::kLessEqual},
-      {">=", TokenKind::kGreaterEqual},
-      {"==", TokenKind::kEqualEqual},
-      {"!=", TokenKind::kExclaimEqual},
-      {"&&", TokenKind::kAmpAmp},
-      {"||", TokenKind::kPipePipe},
-      {"*=", TokenKind::kStarEqual},
-      {"/=", TokenKind::kSlashEqual},
-      {"%=", TokenKind::kPercentEqual},
-      {"+=", TokenKind::kPlusEqual},
-      {"-=", TokenKind::kMinusEqual},
-      {"&=", TokenKind::kAmpEqual},
-      {"^=", TokenKind::kCaretEqual},
-      {"|=", TokenKind::kPipeEqual},
-      {"##", TokenKind::kHashHash},
-      {"[", TokenKind::kLSquare},
-      {"]", TokenKind::kRSquare},
-      {"(", TokenKind::kLParen},
-      {")", TokenKind::kRParen},
-      {"{", TokenKind::kLBrace},
-      {"}", TokenKind::kRBrace},
-      {".", TokenKind::kPeriod},
-      {"&", TokenKind::kAmp},
-      {"*", TokenKind::kStar},
-      {"+", TokenKind::kPlus},
-      {"-", TokenKind::kMinus},
-      {"~", TokenKind::kTilde},
-      {"!", TokenKind::kExclaim},
-      {"/", TokenKind::kSlash},
-      {"%", TokenKind::kPercent},
-      {"<", TokenKind::kLess},
-      {">", TokenKind::kGreater},
-      {"^", TokenKind::kCaret},
-      {"|", TokenKind::kPipe},
-      {"?", TokenKind::kQuestion},
-      {":", TokenKind::kColon},
-      {";", TokenKind::kSemi},
-      {"=", TokenKind::kEqual},
-      {",", TokenKind::kComma},
-      {"#", TokenKind::kHash},
+#define PUNCTUATOR(id, spelling, name) {spelling, TokenKind::id},
+#include "bcc/lex/token_kinds.def"
   };
 
   for (auto& punc : kPunctuators) {
@@ -434,8 +395,9 @@ Token BufferedLexer::LexPunctuator(Cursor cursor, uint32_t lead) noexcept {
 //   ｜ other implementation-defined characters
 //
 // Precondition: The first character of the identifier has already been
-//               consumed.
-Token BufferedLexer::LexIdentifier(Cursor cursor) noexcept {
+//               consumed. `has_ucn` records whether that first character
+//               came from a \uXXXX or \UXXXXXXXX escape.
+Token BufferedLexer::LexIdentifier(Cursor cursor, bool has_ucn) noexcept {
   while (!cursor.AtEnd()) {
     Cursor saved_cursor = cursor;
     DecodedChar ch = cursor.Next();
@@ -454,6 +416,8 @@ Token BufferedLexer::LexIdentifier(Cursor cursor) noexcept {
         cursor = saved_cursor;
         break;
       }
+
+      has_ucn = true;
     }
 
     if (!IsIdentifierContinue(ch.codepoint)) {
@@ -461,6 +425,8 @@ Token BufferedLexer::LexIdentifier(Cursor cursor) noexcept {
       break;
     }
   }
+
+  if (has_ucn) current_token_flags_ |= TokenFlag::kHasUCN;
 
   return FinalizeToken(TokenKind::kIdentifier, cursor);
 }
@@ -720,7 +686,7 @@ Token BufferedLexer::LexToken(bool recognize_header_name) noexcept {
       return FinalizeToken(TokenKind::kUnknown, lookahead);
     }
 
-    return LexIdentifier(lookahead);
+    return LexIdentifier(lookahead, /*has_ucn=*/true);
   }
 
   if (IsIdentifierStart(cp)) return LexIdentifier(lookahead);

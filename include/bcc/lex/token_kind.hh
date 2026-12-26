@@ -5,274 +5,54 @@
 
 namespace bcc {
 
+/// \brief Token kinds, generated from bcc/lex/token_kinds.def.
+///
+/// C keywords occupy a contiguous range at the front of the enum
+/// ([kFirstKeyword, kLastKeyword]); punctuators follow in maximal-munch order
+/// (see token_kinds.def); all other kinds come last.
 enum class TokenKind : uint16_t {
-  //===----------------------------------------------------------------------===//
-  // Keyword
-  //===----------------------------------------------------------------------===//
-  kAuto,          // auto
-  kBreak,         // break
-  kCase,          // case
-  kChar,          // char
-  kConst,         // const
-  kContinue,      // continue
-  kDefault,       // default
-  kDo,            // do
-  kDouble,        // double
-  kElse,          // else
-  kEnum,          // enum
-  kExtern,        // extern
-  kFloat,         // float
-  kFor,           // for
-  kGoto,          // goto
-  kIf,            // if
-  kInline,        // inline
-  kInt,           // int
-  kLong,          // long
-  kRegister,      // register
-  kRestrict,      // restrict
-  kReturn,        // return
-  kShort,         // short
-  kSigned,        // signed
-  kSizeof,        // sizeof
-  kStatic,        // static
-  kStruct,        // struct
-  kSwitch,        // switch
-  kTypedef,       // typedef
-  kUnion,         // union
-  kUnsigned,      // unsigned
-  kVoid,          // void
-  kVolatile,      // volatile
-  kWhile,         // while
-  kAlignas,       // _Alignas
-  kAlignof,       // _Alignof
-  kAtomic,        // _Atomic
-  kBool,          // _Bool
-  kComplex,       // _Complex
-  kGeneric,       // _Generic
-  kImaginary,     // _Imaginary
-  kNoreturn,      // _Noreturn
-  kStaticAssert,  // _Static_assert
-  kThreadLocal,   // _Thread_local
-  kGnuAttribute,  // __attribute__
-  kGnuAttributeAlt,  // __attribute (GCC's short spelling)
-
-  //===----------------------------------------------------------------------===//
-  // Punctuator
-  //===----------------------------------------------------------------------===//
-  kLSquare,              // [
-  kRSquare,              // ]
-  kLParen,               // (
-  kRParen,               // )
-  kLBrace,               // {
-  kRBrace,               // }
-  kPeriod,               // .
-  kArrow,                // ->
-  kPlusPlus,             // ++
-  kMinusMinus,           // --
-  kAmp,                  // &
-  kStar,                 // *
-  kPlus,                 // +
-  kMinus,                // -
-  kTilde,                // ~
-  kExclaim,              // !
-  kSlash,                // /
-  kPercent,              // %
-  kLessLess,             // <<
-  kGreaterGreater,       // >>
-  kLess,                 // <
-  kGreater,              // >
-  kLessEqual,            // <=
-  kGreaterEqual,         // >=
-  kEqualEqual,           // ==
-  kExclaimEqual,         // !=
-  kCaret,                // ^
-  kPipe,                 // |
-  kAmpAmp,               // &&
-  kPipePipe,             // ||
-  kQuestion,             // ?
-  kColon,                // :
-  kSemi,                 // ;
-  kEllipsis,             // ...
-  kEqual,                // =
-  kStarEqual,            // *=
-  kSlashEqual,           // /=
-  kPercentEqual,         // %=
-  kPlusEqual,            // +=
-  kMinusEqual,           // -=
-  kLessLessEqual,        // <<=
-  kGreaterGreaterEqual,  // >>=
-  kAmpEqual,             // &=
-  kCaretEqual,           // ^=
-  kPipeEqual,            // |=
-  kComma,                // ,
-  kHash,                 // #
-  kHashHash,             // ##
-
-  //===----------------------------------------------------------------------===//
-  // Identifier
-  //===----------------------------------------------------------------------===//
-  kIdentifier,
-
-  //===----------------------------------------------------------------------===//
-  // Character Constant
-  //===----------------------------------------------------------------------===//
-  kCharConstant,       // 'a'
-  kWideCharConstant,   // L'a'
-  kUtf16CharConstant,  // u'a'
-  kUtf32CharConstant,  // U'a'
-
-  //===----------------------------------------------------------------------===//
-  // String Literal
-  //===----------------------------------------------------------------------===//
-  kStringLiteral,       // "abc"
-  kUtf8StringLiteral,   // u8"abc"
-  kUtf16StringLiteral,  // u"abc"
-  kUtf32StringLiteral,  // U"abc"
-  kWideStringLiteral,   // L"abc"
-
-  //===----------------------------------------------------------------------===//
-  // pp-number
-  //===----------------------------------------------------------------------===//
-  kNumericConstant,  // integer, float, double
-
-  kNewLine,     // '\n'
-  kWhitespace,  // ' ', '\t', '\v', '\f'
-  kComment,     // // comment or /* comment */
-
-  //===----------------------------------------------------------------------===//
-  // Preprocessor-only tokens
-  //===----------------------------------------------------------------------===//
-  kHeaderName,  // <stdio.h> or "foo.h" in an #include directive
-  kEod,         // End of a preprocessing directive (a directive's newline)
-
-  kUnknown,  // Any unrecognized token
-  kEOF,      // End of file/input
+#define KEYWORD(id, spelling) id,
+#define PUNCTUATOR(id, spelling, name) id,
+#define TOK(id, name) id,
+#include "bcc/lex/token_kinds.def"
 };
 
+/// \brief Display names indexed by TokenKind value (Clang's
+///        tok::getTokenName).
 inline constexpr std::string_view kTokenKindNames[] = {
-    "auto",            // kAuto
-    "break",           // kBreak
-    "case",            // kCase
-    "char",            // kChar
-    "const",           // kConst
-    "continue",        // kContinue
-    "default",         // kDefault
-    "do",              // kDo
-    "double",          // kDouble
-    "else",            // kElse
-    "enum",            // kEnum
-    "extern",          // kExtern
-    "float",           // kFloat
-    "for",             // kFor
-    "goto",            // kGoto
-    "if",              // kIf
-    "inline",          // kInline
-    "int",             // kInt
-    "long",            // kLong
-    "register",        // kRegister
-    "restrict",        // kRestrict
-    "return",          // kReturn
-    "short",           // kShort
-    "signed",          // kSigned
-    "sizeof",          // kSizeof
-    "static",          // kStatic
-    "struct",          // kStruct
-    "switch",          // kSwitch
-    "typedef",         // kTypedef
-    "union",           // kUnion
-    "unsigned",        // kUnsigned
-    "void",            // kVoid
-    "volatile",        // kVolatile
-    "while",           // kWhile
-    "_Alignas",        // kAlignas
-    "_Alignof",        // kAlignof
-    "_Atomic",         // kAtomic
-    "_Bool",           // kBool
-    "_Complex",        // kComplex
-    "_Generic",        // kGeneric
-    "_Imaginary",      // kImaginary
-    "_Noreturn",       // kNoreturn
-    "_Static_assert",  // kStaticAssert
-    "_Thread_local",   // kThreadLocal
-    "__attribute__",   // kGnuAttribute
-    "__attribute",     // kGnuAttributeAlt
+#define KEYWORD(id, spelling) spelling,
+#define PUNCTUATOR(id, spelling, name) name,
+#define TOK(id, name) name,
+#include "bcc/lex/token_kinds.def"
+};
 
-    "l_square",             // kLSquare
-    "r_square",             // kRSquare
-    "l_paren",              // kLParen
-    "r_paren",              // kRParen
-    "l_brace",              // kLBrace
-    "r_brace",              // kRBrace
-    "period",               // kPeriod
-    "arrow",                // kArrow
-    "plusplus",             // kPlusPlus
-    "minusminus",           // kMinusMinus
-    "amp",                  // kAmp
-    "star",                 // kStar
-    "plus",                 // kPlus
-    "minus",                // kMinus
-    "tilde",                // kTilde
-    "exclaim",              // kExclaim
-    "slash",                // kSlash
-    "percent",              // kPercent
-    "lessless",             // kLessLess
-    "greatergreater",       // kGreaterGreater
-    "less",                 // kLess
-    "greater",              // kGreater
-    "lessequal",            // kLessEqual
-    "greaterequal",         // kGreaterEqual
-    "equalequal",           // kEqualEqual
-    "exclaimequal",         // kExclaimEqual
-    "caret",                // kCaret
-    "pipe",                 // kPipe
-    "ampamp",               // kAmpAmp
-    "pipepipe",             // kPipePipe
-    "question",             // kQuestion
-    "colon",                // kColon
-    "semi",                 // kSemi
-    "ellipsis",             // kEllipsis
-    "equal",                // kEqual
-    "starequal",            // kStarEqual
-    "slashequal",           // kSlashEqual
-    "percentequal",         // kPercentEqual
-    "plusequal",            // kPlusEqual
-    "minusequal",           // kMinusEqual
-    "lesslessequal",        // kLessLessEqual
-    "greatergreaterequal",  // kGreaterGreaterEqual
-    "ampequal",             // kAmpEqual
-    "caretequal",           // kCaretEqual
-    "pipeequal",            // kPipeEqual
-    "comma",                // kComma
-    "hash",                 // kHash
-    "hashhash",             // kHashHash
-
-    "identifier",            // kIdentifier
-    "char_constant",         // kCharConstant
-    "wide_char_constant",    // kWideCharConstant
-    "utf16_char_constant",   // kUtf16CharConstant
-    "utf32_char_constant",   // kUtf32CharConstant
-    "string_literal",        // kStringLiteral
-    "utf8_string_literal",   // kUtf8StringLiteral
-    "utf16_string_literal",  // kUtf16StringLiteral
-    "utf32_string_literal",  // kUtf32StringLiteral
-    "wide_string_literal",   // kWideStringLiteral
-    "numeric_constant",      // kNumericConstant
-    "newline",               // kNewLine
-    "whitespace",            // kWhitespace
-    "comment",               // kComment
-    "header_name",           // kHeaderName
-    "eod",                   // kEod
-    "unknown",               // kUnknown
-    "eof",                   // kEOF
+/// \brief Source spellings indexed by TokenKind value; empty for kinds that
+///        have no fixed spelling (Clang's tok::getTokenSimpleSpelling).
+inline constexpr std::string_view kTokenKindSpellings[] = {
+#define KEYWORD(id, spelling) spelling,
+#define PUNCTUATOR(id, spelling, name) spelling,
+#define TOK(id, name) "",
+#include "bcc/lex/token_kinds.def"
 };
 
 static_assert(sizeof(kTokenKindNames) / sizeof(kTokenKindNames[0]) ==
               static_cast<int>(TokenKind::kEOF) + 1);
+static_assert(sizeof(kTokenKindSpellings) / sizeof(kTokenKindSpellings[0]) ==
+              static_cast<int>(TokenKind::kEOF) + 1);
 
+/// \brief The display name of a token kind, e.g. "l_paren" for kLParen.
 constexpr std::string_view TokenKindName(TokenKind kind) {
   auto i = static_cast<int>(kind);
 
   return kTokenKindNames[i];
+}
+
+/// \brief The fixed source spelling of a keyword or punctuator token kind,
+///        e.g. "(" for kLParen; empty for all other kinds.
+constexpr std::string_view TokenKindSpelling(TokenKind kind) {
+  auto i = static_cast<int>(kind);
+
+  return kTokenKindSpellings[i];
 }
 
 constexpr bool IsCharLiteralKind(TokenKind kind) noexcept {

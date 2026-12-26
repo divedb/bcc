@@ -84,6 +84,12 @@ class TokenLexer {
   /// the start of a line must carry that onto the following token).
   void InheritStartOfLineForNext() noexcept { inherit_start_of_line_ = true; }
 
+  /// Marks the next token produced by Lex() as following an empty macro
+  /// expansion (Clang's TokenFlags::LeadingEmptyMacro).
+  void InheritLeadingEmptyMacroForNext() noexcept {
+    inherit_leading_empty_macro_ = true;
+  }
+
  private:
   /// Builds the substituted replacement list into owned_tokens_ for a
   /// function-like macro, or an object-like macro that uses `##`.
@@ -132,6 +138,7 @@ class TokenLexer {
   /// expansion).
   bool inherit_leading_space_ = false;
   bool inherit_start_of_line_ = false;
+  bool inherit_leading_empty_macro_ = false;
 };
 
 }  // namespace bcc

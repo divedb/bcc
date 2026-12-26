@@ -2,7 +2,6 @@
 
 #include <cassert>
 #include <cstdint>
-#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -14,32 +13,50 @@
 
 namespace bcc {
 
+/// \brief Per-token modifier bits, in the style of Clang's TokenFlags.
+///
+/// Flags record how a token relates to its surroundings (spacing, line
+/// position) or how it was produced (macro expansion, stringize, paste).
 enum class TokenFlag : uint16_t {
   kNone = 0,
   kStartOfLine = 0x01,    ///< At start of line or only after whitespace.
   kLeadingSpace = 0x02,   ///< Whitespace exists before this token.
   kDisableExpand = 0x04,  ///< This identifier may never be macro expanded.
-  kNeedsCleaning = 0x08   ///< Contained an escaped newline.
+  kNeedsCleaning = 0x08,  ///< Contained an escaped newline.
+  kHasUCN = 0x10,         ///< Contained a \uXXXX or \UXXXXXXXX escape.
+  kIsReinjected = 0x20,   ///< Lexed from the text of a ## concatenation.
+  kStringifiedInMacro = 0x40,  ///< Produced by the # (stringize) operator.
+  kIgnoredComma = 0x80,        ///< Comma inside a macro argument's parens or
+                             ///< folded into __VA_ARGS__; not an argument
+                             ///< separator.
+  kCommaAfterElided = 0x100,   ///< Comma before `## __VA_ARGS__` (GNU
+                             ///< comma-paste elision).
+  kLeadingEmptyMacro = 0x200   ///< Follows a macro that expanded to nothing.
 };
 
+/// \brief Combines two TokenFlag masks.
 inline constexpr TokenFlag operator|(TokenFlag lhs, TokenFlag rhs) noexcept {
   return static_cast<TokenFlag>(static_cast<uint16_t>(lhs) |
                                 static_cast<uint16_t>(rhs));
 }
 
+/// \brief Intersects two TokenFlag masks.
 inline constexpr TokenFlag operator&(TokenFlag lhs, TokenFlag rhs) noexcept {
   return static_cast<TokenFlag>(static_cast<uint16_t>(lhs) &
                                 static_cast<uint16_t>(rhs));
 }
 
+/// \brief Sets the bits of \p rhs in \p lhs.
 inline constexpr TokenFlag& operator|=(TokenFlag& lhs, TokenFlag rhs) noexcept {
   return lhs = lhs | rhs;
 }
 
+/// \brief The complement of a TokenFlag mask.
 inline constexpr TokenFlag operator~(TokenFlag flag) noexcept {
   return static_cast<TokenFlag>(~static_cast<uint16_t>(flag));
 }
 
+/// \brief Clears the bits not in \p rhs from \p lhs.
 inline constexpr TokenFlag& operator&=(TokenFlag& lhs, TokenFlag rhs) noexcept {
   return lhs = lhs & rhs;
 }
@@ -50,8 +67,8 @@ inline constexpr TokenFlag& operator&=(TokenFlag& lhs, TokenFlag rhs) noexcept {
 /// records of spliced spellings. Copies do not extend these lifetimes.
 class Token {
  public:
-  /// \brief Constructs an invalid token with no source location, no lexeme, and
-  ///        kUnknown kind.
+  /// \brief Constructs an invalid token with no source location, no lexeme,
+  ///        and kUnknown kind.
   Token() noexcept = default;
 
   /// \brief Constructs a token with the given properties.
@@ -68,30 +85,49 @@ class Token {
         TokenFlag flag = TokenFlag::kNone) noexcept
       : data_(data), loc_(loc), length_(length), kind_(kind), flags_(flag) {}
 
+  /// \brief The source location of the first byte of this token.
   SourceLocation GetLocation() const noexcept { return loc_; }
-  /// Raw byte count, including escaped newlines.
+
+  /// \brief The location one past the last raw byte of this token.
+  SourceLocation GetEndLoc() const noexcept { return loc_.AdvancedBy(length_); }
+
+  /// \brief The raw byte count, including escaped newlines.
   uint32_t GetLength() const noexcept { return length_; }
+
+  /// \brief The token kind.
   TokenKind GetKind() const noexcept { return kind_; }
 
+  /// \brief True if this token is of kind \p kind.
   constexpr bool Is(TokenKind kind) const noexcept { return kind_ == kind; }
+
+  /// \brief True if this token is not of kind \p kind.
   constexpr bool IsNot(TokenKind kind) const noexcept { return !Is(kind); }
 
+  /// \brief True for kIdentifier tokens.
   constexpr bool IsIdentifier() const noexcept {
     return Is(TokenKind::kIdentifier);
   }
+
+  /// \brief True for kEOF tokens.
   constexpr bool IsEOF() const noexcept { return Is(TokenKind::kEOF); }
+
+  /// \brief True for kUnknown tokens.
   constexpr bool IsUnknown() const noexcept { return Is(TokenKind::kUnknown); }
 
+  /// \brief True for character, string, and numeric constant tokens.
+  constexpr bool IsLiteral() const noexcept {
+    return IsCharLiteralKind(kind_) || IsStringLiteralKind(kind_) ||
+           Is(TokenKind::kNumericConstant);
+  }
+
+  /// \brief True if the token kind matches any of the specified kinds.
+  ///
+  /// \param first A token kind to check against.
+  /// \param rest  Further token kinds to check against.
+  /// \return      True if the token kind equals \p first or any of \p rest.
   template <typename... Kinds>
   constexpr bool IsOneOf(TokenKind first, Kinds... rest) const noexcept {
     return Is(first) || (Is(rest) || ...);
-  }
-
-  constexpr bool IsOneOf(std::initializer_list<TokenKind> kinds) const noexcept {
-    for (TokenKind kind : kinds) {
-      if (Is(kind)) return true;
-    }
-    return false;
   }
 
   /// \brief Overwrites the source location. Used by the TokenLexer to relocate
@@ -100,14 +136,20 @@ class Token {
   /// \param loc The new source location.
   void SetLocation(SourceLocation loc) noexcept { loc_ = loc; }
 
-  /// True when any bit in the mask is set.
+  /// \brief True when any bit in \p mask is set.
+  ///
+  /// \param mask The flag mask to test.
   constexpr bool HasFlag(TokenFlag mask) const noexcept {
     return (flags_ & mask) != TokenFlag::kNone;
   }
 
+  /// \brief Sets \p flag.
   constexpr void SetFlag(TokenFlag flag) noexcept { flags_ |= flag; }
+
+  /// \brief Clears \p flag.
   constexpr void ClearFlag(TokenFlag flag) noexcept { flags_ &= ~flag; }
 
+  /// \brief Sets or clears \p flag according to \p enabled.
   constexpr void SetFlag(TokenFlag flag, bool enabled) noexcept {
     if (enabled)
       SetFlag(flag);
@@ -123,19 +165,23 @@ class Token {
   ///
   /// \return The interned identifier information for this token, or nullptr.
   IdentifierInfo* GetIdentifierInfo() const noexcept {
-    if (payload_ == Payload::kRaw) return nullptr;
-    return payload_ == Payload::kIdentifier ? ident_ : spliced_->info;
+    return ptr_tag_ == PtrTag::kIdentifier ? ident_ : nullptr;
   }
 
-  /// \brief Returns the raw bytes, including escaped newlines.
+  /// \brief Returns the token text without decoding escapes.
   ///
-  /// \return A view into the identifier table for resolved, unspliced names
-  ///         or the original buffer otherwise.
-  /// \note Use \p GetLocation() to locate the occurrence in the source.
+  /// For a resolved identifier this is the interned spelling; for all other
+  /// payloads it is the raw buffer bytes, including escaped newlines.
+  ///
+  /// \return A view into the identifier table for resolved identifiers or
+  ///         the original buffer otherwise.
+  /// \note For file-buffered tokens the raw bytes remain reachable through
+  ///       \p GetLocation() and GetLength() via the SourceManager.
   std::string_view GetLexeme() const noexcept {
-    if (payload_ == Payload::kRaw) return {data_, length_};
-    if (payload_ == Payload::kIdentifier) return ident_->GetName();
-    return {spliced_->data, length_};
+    if (ptr_tag_ == PtrTag::kIdentifier) return ident_->GetName();
+
+    return data_ != nullptr ? std::string_view{data_, length_}
+                            : std::string_view{};
   }
 
   /// \brief Returns the logical spelling after line splicing.
@@ -145,8 +191,11 @@ class Token {
   ///         A view into \p storage expires on modification or destruction.
   std::string_view GetSpelling(std::string& storage) const {
     if (auto* info = GetIdentifierInfo()) return info->GetName();
+
     if (!NeedsCleaning()) return GetLexeme();
+
     storage = RemoveLineSplices(GetLexeme());
+
     return storage;
   }
 
@@ -155,66 +204,106 @@ class Token {
   /// \return The spelling with line splices removed.
   std::string GetSpelling() const {
     if (auto* info = GetIdentifierInfo()) return std::string(info->GetName());
+
     if (!NeedsCleaning()) return std::string(GetLexeme());
+
     return RemoveLineSplices(GetLexeme());
   }
 
+  /// \brief True if this token is at the start of a line or follows only
+  ///        whitespace.
   bool IsStartOfLine() const noexcept {
     return HasFlag(TokenFlag::kStartOfLine);
   }
 
+  /// \brief True if whitespace exists before this token.
   bool HasLeadingSpace() const noexcept {
     return HasFlag(TokenFlag::kLeadingSpace);
   }
 
+  /// \brief True if this identifier may never be macro expanded.
   bool IsDisableExpand() const noexcept {
     return HasFlag(TokenFlag::kDisableExpand);
   }
 
+  /// \brief True if the raw spelling contains escaped newlines that must be
+  ///        stripped before use.
   bool NeedsCleaning() const noexcept {
     return HasFlag(TokenFlag::kNeedsCleaning);
+  }
+
+  /// \brief True if the raw spelling contains a \uXXXX or \UXXXXXXXX escape.
+  bool HasUCN() const noexcept { return HasFlag(TokenFlag::kHasUCN); }
+
+  /// \brief True if this token was produced by re-lexing a ## concatenation.
+  bool IsReinjected() const noexcept {
+    return HasFlag(TokenFlag::kIsReinjected);
+  }
+
+  /// \brief True if this token was produced by the # (stringize) operator.
+  bool IsStringifiedInMacro() const noexcept {
+    return HasFlag(TokenFlag::kStringifiedInMacro);
+  }
+
+  /// \brief True for a comma inside a macro argument's parentheses or folded
+  ///        into __VA_ARGS__; it is not an argument separator.
+  bool IsIgnoredComma() const noexcept {
+    return HasFlag(TokenFlag::kIgnoredComma);
+  }
+
+  /// \brief True for the comma preceding `## __VA_ARGS__`, the operand of the
+  ///        GNU comma-paste elision extension.
+  bool IsCommaAfterElided() const noexcept {
+    return HasFlag(TokenFlag::kCommaAfterElided);
+  }
+
+  /// \brief True if this token immediately follows a macro invocation that
+  ///        expanded to no tokens.
+  bool HasLeadingEmptyMacro() const noexcept {
+    return HasFlag(TokenFlag::kLeadingEmptyMacro);
   }
 
  private:
   friend class Preprocessor;
 
-  // Only spliced identifiers need both the original bytes and an interned
-  // name. Their records are owned by the preprocessor and shared by copies.
-  struct SplicedIdentifier {
-    IdentifierInfo* info;
-    const char* data;
-  };
+  /// \brief Binds this unresolved identifier token to \p info and promotes
+  ///        kind_ to the interned token kind.
+  ///
+  /// \param info The interned identifier information. For a spliced spelling
+  ///             (NeedsCleaning()) this is the entry interned under the
+  ///             cleaned name.
+  void BindIdentifier(IdentifierInfo& info) noexcept {
+    assert(IsIdentifier() && ptr_tag_ == PtrTag::kLexeme);
+    assert(NeedsCleaning() || info.GetName() == GetLexeme());
 
-  void BindIdentifier(IdentifierInfo& info, SplicedIdentifier* record) noexcept {
-    assert(IsIdentifier() && payload_ == Payload::kRaw);
-    assert(NeedsCleaning() == (record != nullptr));
-    if (record) {
-      *record = {&info, data_};
-      spliced_ = record;
-      payload_ = Payload::kSplicedIdentifier;
-    } else {
-      assert(info.GetName() == GetLexeme());
-      ident_ = &info;
-      payload_ = Payload::kIdentifier;
-    }
+    ident_ = &info;
+    ptr_tag_ = PtrTag::kIdentifier;
+
     kind_ = info.GetTokenKind();
   }
 
-  // Keep the union tag independent of mutable flags and keyword promotion.
-  enum class Payload : uint8_t { kRaw, kIdentifier, kSplicedIdentifier };
+  /// \brief Discriminates the union pointer; kept independent of mutable
+  ///        flags and keyword promotion.
+  enum class PtrTag : uint8_t {
+    kLexeme,      ///< data_: buffer bytes (literals, punctuators,
+                  ///< unresolved identifiers)
+    kIdentifier,  ///< ident_: interned name (resolved identifiers, keywords)
+  };
+
   union {
     const char* data_ = nullptr;
     IdentifierInfo* ident_;
-    const SplicedIdentifier* spliced_;
   };
+
   SourceLocation loc_;
   uint32_t length_ = 0;
   TokenKind kind_ = TokenKind::kUnknown;
   TokenFlag flags_ = TokenFlag::kNone;
-  Payload payload_ = Payload::kRaw;
+  PtrTag ptr_tag_ = PtrTag::kLexeme;
 };
 
 static_assert(std::is_trivially_copyable_v<Token>);
 static_assert(std::is_trivially_destructible_v<Token>);
+static_assert(sizeof(Token) == 24);
 
 }  // namespace bcc

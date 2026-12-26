@@ -56,3 +56,29 @@ IdentifierInfo* GetIdentifierInfo() const noexcept;
 | `\note`   | Non-obvious behavioral note               |
 | `\warning`| Hazard or precondition that can be missed |
 | `\see`    | Cross-reference to related code           |
+
+## Statement spacing
+
+Blank lines separate logical steps inside a function body:
+
+- After a control-flow block (`if`/`else`, `while`, `for`) or an `assert`
+  group, insert one blank line before the next statement. `else`/`else if`
+  still attach to their `if`. Consecutive single-line guard clauses that
+  form one step may stay adjacent.
+- A `return` preceded by other statements is separated from them by one
+  blank line; a lone `return` needs none.
+
+```cpp
+inline std::size_t LineSpliceLength(const char* p, const char* end) noexcept {
+  if (p == end || *p != '\\') return 0;
+
+  const char* start = p++;
+
+  while (p != end && (*p == ' ' || *p == '\t')) ++p;
+
+  if (p == end || !IsNewLine(*p)) return 0;
+  if (*p++ == '\r' && p != end && *p == '\n') ++p;
+
+  return static_cast<std::size_t>(p - start);
+}
+```

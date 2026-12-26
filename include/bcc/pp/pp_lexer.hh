@@ -159,6 +159,12 @@ class PPLexer {
   /// \brief Sets the leading-space flag applied to the next non-trivia token.
   void SetHasLeadingSpace(bool v) noexcept { lexer_.SetHasLeadingSpace(v); }
 
+  /// \brief Marks the next token as following a macro invocation that
+  ///        expanded to nothing.
+  void SetLeadingEmptyMacroForNext() noexcept {
+    lexer_.SetLeadingEmptyMacroForNext();
+  }
+
   /// \brief The include-guard controlling-macro detector for this file.
   MultipleIncludeOpt& GetMIOpt() noexcept { return mio_; }
 

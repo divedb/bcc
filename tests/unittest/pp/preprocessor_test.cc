@@ -195,7 +195,7 @@ TEST_F(PreprocessorTest, JoinsLineSplicedIdentifierBeforeInterning) {
   EXPECT_EQ(spliced.GetIdentifierInfo()->GetName(), "int");
 }
 
-TEST_F(PreprocessorTest, SplicedMacroTokensRetainRawBytesAcrossCopies) {
+TEST_F(PreprocessorTest, SplicedMacroTokensShareInternedNameAcrossCopies) {
   std::string input = "#define T in\\\nt fo\\\no\nT foo\n";
   for (int i = 0; i < 500; ++i) input += "f\\\noo ";
   sm_.SetMainFileID(AddFile("main.c", input));
@@ -207,15 +207,15 @@ TEST_F(PreprocessorTest, SplicedMacroTokensRetainRawBytesAcrossCopies) {
   Token copy = tokens[0];
   EXPECT_TRUE(copy.GetLocation().IsMacroExpansion());
   EXPECT_TRUE(copy.Is(TokenKind::kInt));
-  EXPECT_EQ(copy.GetLexeme(), "in\\\nt");
+  EXPECT_EQ(copy.GetLexeme(), "int");
   EXPECT_EQ(copy.GetLength(), 5u);
   EXPECT_EQ(copy.GetSpelling(), "int");
   copy = tokens[1];
   EXPECT_EQ(copy.GetIdentifierInfo(), tokens[2].GetIdentifierInfo());
   EXPECT_EQ(copy.GetIdentifierInfo(), tokens[3].GetIdentifierInfo());
-  EXPECT_EQ(copy.GetLexeme(), "fo\\\no");
+  EXPECT_EQ(copy.GetLexeme(), "foo");
   EXPECT_EQ(tokens[2].GetLexeme(), "foo");
-  EXPECT_EQ(tokens[3].GetLexeme(), "f\\\noo");
+  EXPECT_EQ(tokens[3].GetLexeme(), "foo");
   std::string storage;
   EXPECT_EQ(copy.GetSpelling(storage), "foo");
   EXPECT_TRUE(storage.empty());

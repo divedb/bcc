@@ -482,6 +482,7 @@ MacroArgs Preprocessor::ReadFunctionLikeMacroArgs(MacroInfo* macro) {
     if (kind == TokenKind::kComma && paren_depth == 1) {
       // Once the named arguments are collected, commas belong to __VA_ARGS__.
       if (variadic && groups.size() == num_named) {
+        tok.SetFlag(TokenFlag::kIgnoredComma);
         current.push_back(tok);
       } else {
         groups.push_back(std::move(current));
@@ -490,6 +491,12 @@ MacroArgs Preprocessor::ReadFunctionLikeMacroArgs(MacroInfo* macro) {
 
       continue;
     }
+
+    // Commas nested inside an argument's parentheses are not argument
+    // separators; flag them so they are not mistaken for one if this
+    // argument is passed to another function-like macro (Clang's
+    // TokenFlags::IgnoredComma).
+    if (kind == TokenKind::kComma) tok.SetFlag(TokenFlag::kIgnoredComma);
 
     // Attach IdentifierInfo now so the token can expand during pre-expansion.
     if (kind == TokenKind::kIdentifier && tok.GetIdentifierInfo() == nullptr) {
@@ -628,8 +635,13 @@ bool TokenLexer::Lex(Token& result) {
     tok.SetFlag(TokenFlag::kStartOfLine);
   }
 
+  if (inherit_leading_empty_macro_) {
+    tok.SetFlag(TokenFlag::kLeadingEmptyMacro);
+  }
+
   inherit_leading_space_ = false;
   inherit_start_of_line_ = false;
+  inherit_leading_empty_macro_ = false;
 
   ++cur_token_;
   result = tok;
@@ -696,7 +708,7 @@ void TokenLexer::BuildExpansion(MacroArgs* args) {
     if (pending_paste && pidx >= 0 && args != nullptr && macro_->IsVariadic() &&
         static_cast<unsigned>(pidx) == macro_->GetNumParams() - 1 &&
         args->GetUnexpArgument(pidx).empty() && !owned_tokens_.empty() &&
-        owned_tokens_.back().GetKind() == TokenKind::kComma) {
+        owned_tokens_.back().HasFlag(TokenFlag::kCommaAfterElided)) {
       owned_tokens_.pop_back();  // drop the comma that precedes "##"
       pending_paste = false;
       continue;
@@ -805,6 +817,16 @@ void TokenLexer::BuildExpansion(MacroArgs* args) {
       produced = std::vector<Token>{cur};
     }
 
+    // Mark a comma directly before `## __VA_ARGS__`: if the variadic
+    // argument turns out empty, the elision rule above drops this comma
+    // (Clang's TokenFlags::CommaAfterElided).
+    if (cur.GetKind() == TokenKind::kComma && macro_->IsVariadic() &&
+        i + 2 < body.size() && body[i + 1].GetKind() == TokenKind::kHashHash &&
+        ParameterIndex(body[i + 2]) ==
+            static_cast<int>(macro_->GetNumParams()) - 1) {
+      produced.back().SetFlag(TokenFlag::kCommaAfterElided);
+    }
+
     // When a parameter is substituted, the first token of the argument must
     // inherit the whitespace flags from the parameter position in the macro
     // body, not from the call site.  This ensures that macro call-site spacing
@@ -891,9 +913,12 @@ std::optional<Token> TokenLexer::PasteTokens(const Token& lhs,
 
   // Preserve leading-spacing and start-of-line flags from the LHS token so that
   // the pasted result reads naturally in the output stream (e.g. the space
-  // before `test_` in `int test_##name` remains before `test_dirty`).
+  // before `test_` in `int test_##name` remains before `test_dirty`). The
+  // reinjected flag marks the token as a ## product, matching Clang's
+  // TokenFlags::IsReinjected.
   first.SetFlag(TokenFlag::kStartOfLine, lhs.IsStartOfLine());
   first.SetFlag(TokenFlag::kLeadingSpace, lhs.HasLeadingSpace());
+  first.SetFlag(TokenFlag::kIsReinjected);
   return first;
 }
 
@@ -928,8 +953,10 @@ Token TokenLexer::StringifyArgument(const std::vector<Token>& arg_tokens) {
   const char* data = nullptr;
   SourceLocation loc = pp_.GetScratchBuffer().GetToken(text, data);
 
-  return Token(loc, TokenKind::kStringLiteral, data,
+  Token result(loc, TokenKind::kStringLiteral, data,
                static_cast<uint32_t>(text.size()));
+  result.SetFlag(TokenFlag::kStringifiedInMacro);
+  return result;
 }
 
 }  // namespace bcc
