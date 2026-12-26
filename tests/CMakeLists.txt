@@ -38,6 +38,7 @@ bcc_cc_test(
     unittest/pp/macro_print_test.cc
     unittest/pp/pp_client_test.cc
     unittest/pp/pp_lexer_test.cc
+    unittest/pp/predefined_macro_test.cc
     unittest/pp/preprocessor_test.cc
   DEPS bcc::pp bcc::builtin_headers
 )

@@ -177,18 +177,6 @@ TEST_F(DirectiveTest, MalformedMacroParameterListsAreRejectedAndRecovered) {
 // New builtin macros (P0)
 //===----------------------------------------------------------------------===//
 
-TEST_F(DirectiveTest, StdcBuiltinIsOne) {
-  EXPECT_EQ(Spellings("__STDC__\n"), (V{"1"}));
-}
-
-TEST_F(DirectiveTest, StdcHostedBuiltinIsOne) {
-  EXPECT_EQ(Spellings("__STDC_HOSTED__\n"), (V{"1"}));
-}
-
-TEST_F(DirectiveTest, StdcVersionIsC11) {
-  EXPECT_EQ(Spellings("__STDC_VERSION__\n"), (V{"201112L"}));
-}
-
 TEST_F(DirectiveTest, BaseFileBuiltinIsMainFileName) {
   std::vector<Token> toks = LexTokens("__BASE_FILE__\n", "mymain.c");
   ASSERT_EQ(toks.size(), 1u);

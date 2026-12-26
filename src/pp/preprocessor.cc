@@ -51,6 +51,7 @@ Preprocessor::Preprocessor(SourceManager& sm, DiagnosticsEngine& diags,
                            HeaderSearch& header_search)
     : sm_(sm), diags_(diags), header_search_(header_search), scratch_(sm) {
   RegisterBuiltinMacros();
+  PredefineConstantMacros();
 }
 
 Preprocessor::~Preprocessor() = default;

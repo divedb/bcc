@@ -329,12 +329,15 @@ class Preprocessor {
   /// Handles #error (is_error) and #warning by emitting the rest of the line as
   /// a user diagnostic through the DiagnosticsEngine.
   void HandleUserDiagnosticDirective(Token& tok, bool is_error);
+
   /// Reads and validates a function-like macro's parameter list.
   /// Returns false after diagnosing and recovering from malformed input.
   bool ReadMacroParameterList(MacroInfo* macro);
+
   /// Consumes the remainder of the directive unless \p current already ended
   /// it. Safe to call uniformly from token-validation error paths.
   void DiscardDirectiveRemainder(const Token& current);
+  
   /// Consumes tokens from the current directive line up to and including kEod.
   void DiscardUntilEndOfDirective();
 
@@ -405,6 +408,17 @@ class Preprocessor {
   /// Registers one builtin macro, returning its IdentifierInfo for O(1)
   /// dispatch in ExpandBuiltinMacro.
   IdentifierInfo* RegisterBuiltin(const char* name);
+
+  /// Predefines the constant-value macros (the __STDC__ family and target
+  /// constants) with real replacement lists, exactly as #defines from
+  /// source. They expand, answer defined(), print in -dM and #undef like
+  /// ordinary macros; only context-dependent macros (__LINE__, __DATE__,
+  /// ...) are handled by ExpandBuiltinMacro.
+  void PredefineConstantMacros();
+
+  /// Defines \p name as an object-like macro whose replacement list is the
+  /// token sequence of \p body, lexed over a synthetic file.
+  void PredefineObjectMacro(const char* name, const char* body);
 
   /// Rewrites \p tok in place with the value of the builtin macro it names
   /// (e.g. __LINE__ becomes a numeric-constant token). Called from the
@@ -510,18 +524,10 @@ class Preprocessor {
   IdentifierInfo* ident_time_ = nullptr;
   IdentifierInfo* ident_counter_ = nullptr;
   IdentifierInfo* ident_include_level_ = nullptr;
-  IdentifierInfo* ident_stdc_ = nullptr;
-  IdentifierInfo* ident_stdc_hosted_ = nullptr;
-  IdentifierInfo* ident_stdc_version_ = nullptr;
   IdentifierInfo* ident_base_file_ = nullptr;
   IdentifierInfo* ident_file_name_ = nullptr;
   IdentifierInfo* ident_timestamp_ = nullptr;
-  IdentifierInfo* ident_flt_eval_method_ = nullptr;
   IdentifierInfo* ident_pragma_ = nullptr;
-  IdentifierInfo* ident_bitint_maxwidth_ = nullptr;
-  IdentifierInfo* ident_char16_type_ = nullptr;
-  IdentifierInfo* ident_char32_type_ = nullptr;
-  IdentifierInfo* ident_wchar_max_ = nullptr;
 
   /// Identifiers poisoned by `#pragma GCC poison`. A poisoned identifier may
   /// never be macro-expanded, used in `#ifdef`, `#if defined`, or appear as a

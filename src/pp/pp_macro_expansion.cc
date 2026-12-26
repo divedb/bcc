@@ -19,6 +19,7 @@
 #include "bcc/pp/macro_args.hh"
 #include "bcc/pp/macro_info.hh"
 #include "bcc/pp/pp_callbacks.hh"
+#include "bcc/pp/pp_lexer.hh"
 #include "bcc/pp/preprocessor.hh"
 #include "bcc/pp/scratch_buffer.hh"
 #include "bcc/pp/token_lexer.hh"
@@ -96,24 +97,78 @@ IdentifierInfo* Preprocessor::RegisterBuiltin(const char* name) {
 }
 
 void Preprocessor::RegisterBuiltinMacros() {
+  // Context-dependent macros only: their values are computed per expansion
+  // in ExpandBuiltinMacro. Constant macros are predefined with real
+  // replacement lists instead (PredefineConstantMacros).
   ident_line_ = RegisterBuiltin("__LINE__");
   ident_file_ = RegisterBuiltin("__FILE__");
   ident_date_ = RegisterBuiltin("__DATE__");
   ident_time_ = RegisterBuiltin("__TIME__");
   ident_counter_ = RegisterBuiltin("__COUNTER__");
   ident_include_level_ = RegisterBuiltin("__INCLUDE_LEVEL__");
-  ident_stdc_ = RegisterBuiltin("__STDC__");
-  ident_stdc_hosted_ = RegisterBuiltin("__STDC_HOSTED__");
-  ident_stdc_version_ = RegisterBuiltin("__STDC_VERSION__");
   ident_base_file_ = RegisterBuiltin("__BASE_FILE__");
   ident_file_name_ = RegisterBuiltin("__FILE_NAME__");
   ident_timestamp_ = RegisterBuiltin("__TIMESTAMP__");
-  ident_flt_eval_method_ = RegisterBuiltin("__FLT_EVAL_METHOD__");
   ident_pragma_ = RegisterBuiltin("_Pragma");
-  ident_bitint_maxwidth_ = RegisterBuiltin("__BITINT_MAXWIDTH__");
-  ident_char16_type_ = RegisterBuiltin("__CHAR16_TYPE__");
-  ident_char32_type_ = RegisterBuiltin("__CHAR32_TYPE__");
-  ident_wchar_max_ = RegisterBuiltin("__WCHAR_MAX__");
+}
+
+void Preprocessor::PredefineConstantMacros() {
+  // C17 (ISO/IEC 9899:2018) 6.10.8.1 mandatory macros.
+  PredefineObjectMacro("__STDC__", "1");
+  PredefineObjectMacro("__STDC_HOSTED__", "1");
+  PredefineObjectMacro("__STDC_VERSION__", "201710L");
+  // C17 6.10.8.2 environment macros. __STDC_MB_MIGHT_NEQ_WC__ stays
+  // undefined: wchar_t gives basic characters the same code value as their
+  // integer character constants.
+  PredefineObjectMacro("__STDC_ISO_10646__", "201706L");
+  PredefineObjectMacro("__STDC_UTF_16__", "1");
+  PredefineObjectMacro("__STDC_UTF_32__", "1");
+  // C17 6.10.8.3 feature macros for the optional features bcc does not
+  // implement. __STDC_NO_ATOMICS__ deliberately stays undefined: _Atomic
+  // is supported (sema_atomic.cc / codegen_atomic.cc).
+  PredefineObjectMacro("__STDC_NO_VLA__", "1");
+  PredefineObjectMacro("__STDC_NO_COMPLEX__", "1");
+  PredefineObjectMacro("__STDC_NO_THREADS__", "1");
+  // Target-configuration constants (x86-64 SysV).
+  PredefineObjectMacro("__FLT_EVAL_METHOD__", "0");
+  PredefineObjectMacro("__BITINT_MAXWIDTH__", "8388608");
+  PredefineObjectMacro("__CHAR16_TYPE__", "unsigned short");
+  PredefineObjectMacro("__CHAR32_TYPE__", "unsigned int");
+  PredefineObjectMacro("__WCHAR_MAX__", "0x7fffffff");
+}
+
+void Preprocessor::PredefineObjectMacro(const char* name, const char* body) {
+  IdentifierInfo& ii = identifiers_.Get(name);
+
+  MacroInfo* macro = AllocateMacroInfo(SourceLocation{});
+
+  // Lex the body over a synthetic file so the replacement tokens carry
+  // proper kinds (numeric constants, identifiers) and stable spellings,
+  // exactly as a #define from source would produce.
+  FileID fid = sm_.CreateFileID("<predefined>", body);
+  PPLexer lexer(sm_, fid);
+
+  bool first = true;
+  for (;;) {
+    Token tok = lexer.Lex();
+    if (tok.GetKind() == TokenKind::kEOF) break;
+
+    // Attach IdentifierInfo now so the token can be re-expanded during
+    // rescanning without another lookup.
+    if (tok.IsIdentifier()) ResolveIdentifier(tok);
+
+    if (first) {
+      // Same normalization as HandleDefineDirective: the first replacement
+      // token carries no leading spacing of its own.
+      tok.ClearFlag(TokenFlag::kStartOfLine);
+      tok.ClearFlag(TokenFlag::kLeadingSpace);
+      first = false;
+    }
+
+    macro->AddReplacementToken(tok);
+  }
+
+  AppendDefMacroDirective(&ii, macro, SourceLocation{});
 }
 
 namespace {
@@ -180,12 +235,6 @@ void Preprocessor::ExpandBuiltinMacro(Token& tok) {
     kind = TokenKind::kStringLiteral;
     EnsureDateTimeTokens();
     spelling_loc = time_loc_;
-  } else if (ii == ident_stdc_) {
-    spelling = "1";
-  } else if (ii == ident_stdc_hosted_) {
-    spelling = "1";
-  } else if (ii == ident_stdc_version_) {
-    spelling = "201112L";
   } else if (ii == ident_base_file_) {
     kind = TokenKind::kStringLiteral;
     PresumedLoc pl = sm_.GetPresumedLoc(sm_.GetExpansionLoc(tok.GetLocation()));
@@ -226,18 +275,6 @@ void Preprocessor::ExpandBuiltinMacro(Token& tok) {
     } else {
       spelling = MakeStringLiteral("??? ??? ?? ??:??:?? ????");
     }
-  } else if (ii == ident_flt_eval_method_) {
-    spelling = "0";
-  } else if (ii == ident_bitint_maxwidth_) {
-    spelling = "8388608";
-  } else if (ii == ident_char16_type_) {
-    kind = TokenKind::kIdentifier;
-    spelling = "unsigned short";
-  } else if (ii == ident_char32_type_) {
-    kind = TokenKind::kIdentifier;
-    spelling = "unsigned int";
-  } else if (ii == ident_wchar_max_) {
-    spelling = "0x7fffffff";
   } else if (ii == ident_pragma_) {
     return;
   } else {
