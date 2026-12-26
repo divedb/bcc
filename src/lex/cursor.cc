@@ -50,22 +50,16 @@ bool IsValidCodepoint(uint32_t codepoint, int encoded_len) noexcept {
 //   '𐍈'    U+10348 => F0 90 8D 88
 //
 // On invalid UTF-8 the cursor is placed exactly one byte past the lead byte
-// of the bad sequence. Any line splices consumed while trying to decode the
-// continuation bytes are rolled back along with the cursor, because they
-// logically belong to the sequence that was rejected.
+// of the bad sequence, so the caller can always make progress.
 DecodedChar Cursor::Next() noexcept {
-  had_line_splice_ |= SkipLineSplice();
+  SkipLineSplice();
 
   if (current_ >= end_) return {DecodedChar::kEOF};
 
   const char* const lead_pos = current_;
-  const bool splice_before_lead = had_line_splice_;
 
-  // On any invalid UTF-8: place cursor one past the lead byte and roll back
-  // any splice flags picked up while trying to decode continuation bytes.
   auto reject = [&]() -> DecodedChar {
     current_ = lead_pos + 1;
-    had_line_splice_ = splice_before_lead;
 
     return {DecodedChar::kInvalid};
   };

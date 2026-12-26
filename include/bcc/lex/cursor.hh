@@ -32,8 +32,8 @@ class Cursor {
   /// by exactly one byte on invalid UTF-8. Does not advance on EOF.
   ///
   /// Any backslash-newline line splices are removed transparently before each
-  /// byte is consumed. If one or more splices are skipped, HadLineSplice()
-  /// becomes true and remains true until ResetLineSpliceFlag() is called.
+  /// byte is consumed. Splices between bytes of a multi-byte sequence are not
+  /// removed; such a sequence decodes as invalid UTF-8.
   ///
   /// On invalid UTF-8 the cursor is placed exactly one byte past the lead
   /// byte of the rejected sequence, so the caller never needs a manual
@@ -53,15 +53,6 @@ class Cursor {
   const char* Begin() const noexcept { return begin_; }
   const char* End() const noexcept { return end_; }
   const char* Current() const noexcept { return current_; }
-
-  /// \brief Reports whether a line splice has been skipped.
-  ///
-  /// \return true if any call to TryDecodeUTF8() since the last
-  ///         ResetLineSpliceFlag() removed one or more backslash-newline
-  ///         sequences. The flag remains set until explicitly cleared.
-  bool HadLineSplice() const noexcept { return had_line_splice_; }
-
-  void ResetLineSpliceFlag() noexcept { had_line_splice_ = false; }
 
  private:
   std::size_t Remaining() const noexcept {
@@ -89,18 +80,13 @@ class Cursor {
   ///   "abcdef"
   ///
   /// Multiple adjacent line splices are skipped in a single call.
-  ///
-  /// \return True if at least one line splice was skipped.
-  bool SkipLineSplice() noexcept {
-    const char* start = current_;
+  void SkipLineSplice() noexcept {
     while (auto length = LineSpliceLength(current_, end_)) current_ += length;
-    return current_ != start;
   }
 
   const char* begin_;
   const char* end_;
   const char* current_;
-  bool had_line_splice_ = false;
 };
 
 }  // namespace bcc

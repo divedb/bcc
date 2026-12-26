@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <cstdint>
+#include <cstring>
 #include <string>
 #include <string_view>
 
@@ -72,6 +73,22 @@ inline std::size_t LineSpliceLength(const char* p, const char* end) noexcept {
   if (*p++ == '\r' && p != end && *p == '\n') ++p;
 
   return static_cast<std::size_t>(p - start);
+}
+
+/// \brief True if [\p p, \p end) contains at least one backslash-newline
+///        splice.
+///
+/// \param p   Start of the range to search; may equal \p end.
+/// \param end End of the range.
+/// \return    True if any byte in the range begins a splice.
+inline bool ContainsLineSplice(const char* p, const char* end) noexcept {
+  while (const char* b =
+             static_cast<const char*>(std::memchr(p, '\\', end - p))) {
+    if (LineSpliceLength(b, end)) return true;
+    p = b + 1;
+  }
+
+  return false;
 }
 
 /// \brief Removes translation-phase backslash-newline splices in a single

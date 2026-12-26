@@ -222,8 +222,6 @@ void BufferedLexer::InitializeTokenFlags() noexcept {
     current_token_flags_ |= TokenFlag::kLeadingEmptyMacro;
     leading_empty_macro_next_ = false;
   }
-
-  cursor_.ResetLineSpliceFlag();
 }
 
 void BufferedLexer::UpdateLexerState(TokenKind kind) noexcept {
@@ -604,7 +602,7 @@ Token BufferedLexer::FinalizeToken(TokenKind kind, Cursor cursor) noexcept {
   SourceLocation loc = sm_.GetLocForOffset(fid_, local_offset);
   cursor_ = cursor;  // commit here
 
-  if (cursor.HadLineSplice()) [[unlikely]] {
+  if (ContainsLineSplice(start, end)) [[unlikely]] {
     current_token_flags_ |= TokenFlag::kNeedsCleaning;
   }
 
