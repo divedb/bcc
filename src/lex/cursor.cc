@@ -74,6 +74,12 @@ DecodedChar Cursor::Next() noexcept {
   ++current_;
 
   for (int i = 1; i < len; ++i) {
+    // Translation-phase line splices may intervene between the bytes of a
+    // multi-byte sequence; phase 2 removes them before decoding.
+    SkipLineSplice();
+
+    if (current_ >= end_) return reject();
+
     const auto byte = static_cast<unsigned char>(*current_);
 
     if ((byte & 0xC0) != 0x80) return reject();

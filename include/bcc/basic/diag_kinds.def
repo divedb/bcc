@@ -18,6 +18,7 @@ DIAG(err_forbidden_ucn_codepoint, kError, "",
      "universal character name refers to a disallowed control character")
 DIAG(err_invalid_ucn_in_identifier, kError, "",
      "universal character name cannot begin an identifier")
+DIAG(err_ucn_invalid, kError, "", "invalid universal character")
 
 // File/IO diagnostics
 DIAG(err_cannot_open_file, kError, "", "cannot open '%0': %1")

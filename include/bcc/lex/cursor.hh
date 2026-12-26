@@ -46,8 +46,7 @@ class Cursor {
   /// by exactly one byte on invalid UTF-8. Does not advance on EOF.
   ///
   /// Any backslash-newline line splices are removed transparently before each
-  /// byte is consumed. Splices between bytes of a multi-byte sequence are not
-  /// removed; such a sequence decodes as invalid UTF-8.
+  /// byte is consumed, including between the bytes of a multi-byte sequence.
   ///
   /// On invalid UTF-8 the cursor is placed exactly one byte past the lead
   /// byte of the rejected sequence, so the caller never needs a manual

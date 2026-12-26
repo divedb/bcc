@@ -641,6 +641,15 @@ Token Lexer::LexToken(bool recognize_header_name) {
       return FinalizeToken(TokenKind::kUnknown, before_ucn);
     }
 
+    if (ucn.codepoint > 0x10FFFF) {
+      // A syntactically valid UCN whose value exceeds the Unicode range is
+      // diagnosed and swallowed without producing a token, matching clang.
+      if (diag_) diag_->Report(CurrentTokenLoc(), diag::err_ucn_invalid);
+
+      cursor_ = lookahead;  // consume the entire UCN
+      return LexToken(recognize_header_name);
+    }
+
     if (IsForbiddenUCNCodepoint(ucn.codepoint)) {
       if (diag_) {
         diag_->Report(CurrentTokenLoc(), diag::err_forbidden_ucn_codepoint);
