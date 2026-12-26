@@ -416,24 +416,17 @@ Token Lexer::LexDelimitedLiteral(Cursor cursor, TokenKind kind,
     }
 
     if (IsNewLine(ch.codepoint)) {
-      // Unterminated literal ended by a newline.
-      if (diag_) {
-        diag::DiagKind dk = (delimiter == '\'')
-                                ? diag::err_unterminated_char_constant
-                                : diag::err_unterminated_string_literal;
-        diag_->Report(CurrentTokenLoc(), dk);
-      }
-
-      return FinalizeToken(TokenKind::kUnknown, saved);
+      // The newline is not part of the unterminated literal.
+      cursor = saved;
+      break;
     }
   }
 
-  // Unterminated literal ended by EOF.
+  // Unterminated literal, ended by a newline or EOF.
   if (diag_) {
-    diag::DiagKind dk = (delimiter == '\'')
-                            ? diag::err_unterminated_char_constant
-                            : diag::err_unterminated_string_literal;
-    diag_->Report(CurrentTokenLoc(), dk);
+    diag_->Report(CurrentTokenLoc(),
+                  delimiter == '\'' ? diag::err_unterminated_char_constant
+                                    : diag::err_unterminated_string_literal);
   }
 
   return FinalizeToken(TokenKind::kUnknown, cursor);
@@ -510,9 +503,12 @@ Token Lexer::LexCommentOrSlash(Cursor cursor) {
 }
 
 Token Lexer::LexNewLine(Cursor cursor, uint32_t lead) {
-  // Handle \r\n as a single newline token.
-  if (lead == '\r' && !cursor.AtEnd() && *cursor.Current() == '\n') {
-    cursor.Advance();
+  // Handle \r\n as a single newline token. Peek on a copy so a line splice
+  // between the two bytes still folds, as translation phases require.
+  if (lead == '\r') {
+    Cursor next = cursor;
+
+    if (next.Next().codepoint == '\n') cursor = next;
   }
 
   return FinalizeToken(TokenKind::kNewLine, cursor);
