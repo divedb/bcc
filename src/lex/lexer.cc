@@ -175,11 +175,7 @@ Lexer::Lexer(SourceManager& sm, FileID fid,
     : sm_(sm),
       fid_(fid),
       diag_(diag),
-      cursor_(sm.GetBufferData(fid)),
-      current_token_flags_(TokenFlag::kNone),
-      is_at_start_of_line_(true),
-      has_leading_space_(false),
-      leading_empty_macro_next_(false) {}
+      cursor_(sm.GetBufferData(fid)) {}
 
 Token Lexer::NextToken() { return Lex(false); }
 
@@ -189,8 +185,7 @@ Token Lexer::Lex(bool recognize_header_name) {
   while (!cursor_.AtEnd() && *cursor_.Current() == '\0') {
     // Clang ignores raw NUL bytes in the source, but they still behave like
     // separating whitespace for the following token's LeadingSpace state.
-    // We currently skip them here without updating lexer spacing state.
-    has_leading_space_ = true;
+    token_flags_ |= TokenFlag::kLeadingSpace;
     cursor_.Advance();
   }
 
@@ -198,41 +193,33 @@ Token Lexer::Lex(bool recognize_header_name) {
   // A conflict start marker may immediately follow another skip.
   while (ApplyConflictSkips());
 
-  if (is_at_start_of_line_ && TryConflictMarker()) {
+  if ((token_flags_ & TokenFlag::kStartOfLine) != TokenFlag::kNone &&
+      TryConflictMarker()) {
     while (ApplyConflictSkips());
   }
 
-  InitializeTokenFlags();
   Token token = LexToken(recognize_header_name);
   UpdateLexerState(token.GetKind());
 
   return token;
 }
 
-void Lexer::InitializeTokenFlags() noexcept {
-  current_token_flags_ = TokenFlag::kNone;
-
-  if (is_at_start_of_line_) current_token_flags_ |= TokenFlag::kStartOfLine;
-  if (has_leading_space_) current_token_flags_ |= TokenFlag::kLeadingSpace;
-  if (leading_empty_macro_next_) {
-    current_token_flags_ |= TokenFlag::kLeadingEmptyMacro;
-    leading_empty_macro_next_ = false;
-  }
-}
-
 void Lexer::UpdateLexerState(TokenKind kind) noexcept {
   switch (kind) {
     case TokenKind::kWhitespace:
     case TokenKind::kComment:
-      has_leading_space_ = true;
+      // Trivia passes the pending state through: start-of-line persists
+      // until a real token consumes it, and an injected kLeadingEmptyMacro
+      // survives the trivia to land on the following token.
+      token_flags_ &= TokenFlag::kStartOfLine | TokenFlag::kLeadingEmptyMacro;
+      token_flags_ |= TokenFlag::kLeadingSpace;
       break;
     case TokenKind::kNewLine:
-      is_at_start_of_line_ = true;
-      has_leading_space_ = false;
+      token_flags_ = TokenFlag::kStartOfLine |
+                     (token_flags_ & TokenFlag::kLeadingEmptyMacro);
       break;
     default:
-      is_at_start_of_line_ = false;
-      has_leading_space_ = false;
+      token_flags_ = TokenFlag::kNone;
       break;
   }
 }
@@ -397,7 +384,7 @@ Token Lexer::LexIdentifier(Cursor cursor, bool has_ucn) {
     }
   }
 
-  if (has_ucn) current_token_flags_ |= TokenFlag::kHasUCN;
+  if (has_ucn) token_flags_ |= TokenFlag::kHasUCN;
 
   return FinalizeToken(TokenKind::kIdentifier, cursor);
 }
@@ -564,7 +551,7 @@ Token Lexer::EOFToken() noexcept {
       static_cast<uint32_t>(cursor_.End() - cursor_.Begin());
 
   return Token{sm_.GetLocForOffset(fid_, local_offset), TokenKind::kEOF,
-               cursor_.End(), 0u, current_token_flags_};
+               cursor_.End(), 0u, token_flags_};
 }
 
 Token Lexer::FinalizeToken(TokenKind kind, Cursor cursor) noexcept {
@@ -576,10 +563,10 @@ Token Lexer::FinalizeToken(TokenKind kind, Cursor cursor) noexcept {
   cursor_ = cursor;  // commit here
 
   if (ContainsLineSplice(start, end)) [[unlikely]] {
-    current_token_flags_ |= TokenFlag::kNeedsCleaning;
+    token_flags_ |= TokenFlag::kNeedsCleaning;
   }
 
-  return Token{loc, kind, start, length, current_token_flags_};
+  return Token{loc, kind, start, length, token_flags_};
 }
 
 Token Lexer::LexToken(bool recognize_header_name) {
@@ -722,8 +709,7 @@ bool Lexer::ApplyConflictSkips() noexcept {
   for (const auto& s : conflict_skips_) {
     if (p >= s.start && p < s.end) {
       cursor_.Advance(static_cast<std::size_t>(s.end - p));
-      has_leading_space_ = true;
-      is_at_start_of_line_ = true;
+      token_flags_ |= TokenFlag::kLeadingSpace | TokenFlag::kStartOfLine;
 
       return true;
     }

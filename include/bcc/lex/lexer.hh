@@ -53,12 +53,15 @@ class Lexer {
   Token NextToken();
 
   /// \brief Sets the leading-space flag that will be applied to the next token.
-  void SetHasLeadingSpace(bool v) noexcept { has_leading_space_ = v; }
+  void SetHasLeadingSpace(bool v) noexcept {
+    token_flags_ = v ? token_flags_ | TokenFlag::kLeadingSpace
+                     : token_flags_ & ~TokenFlag::kLeadingSpace;
+  }
 
   /// \brief Marks the next token as following a macro invocation that
   ///        expanded to nothing (Clang's TokenFlags::LeadingEmptyMacro).
   void SetLeadingEmptyMacroForNext() noexcept {
-    leading_empty_macro_next_ = true;
+    token_flags_ |= TokenFlag::kLeadingEmptyMacro;
   }
 
  private:
@@ -71,11 +74,8 @@ class Lexer {
 
   Token Lex(bool recognize_header_name);
 
-  /// \brief Stages the flags for the token about to be scanned from
-  ///        spacing state and one-shot injections.
-  void InitializeTokenFlags() noexcept;
-
-  /// \brief Folds the produced token back into spacing state for the next one.
+  /// \brief Re-seeds the spacing bits of token_flags_ for the next token
+  ///        from the kind of the token just produced.
   void UpdateLexerState(TokenKind kind) noexcept;
 
   /// \brief Dispatches on the first character and delegates to the scanners
@@ -146,14 +146,11 @@ class Lexer {
   DiagnosticsEngine* diag_;
   Cursor cursor_;
 
-  /// Flags staged for the token currently being scanned.
-  TokenFlag current_token_flags_;
-  bool is_at_start_of_line_;
-  bool has_leading_space_;
-
-  /// \brief Set by SetLeadingEmptyMacroForNext(); folded into the next
-  ///        token's flags.
-  bool leading_empty_macro_next_ = false;
+  /// Flags accumulated for the next token: spacing state carried forward
+  /// by UpdateLexerState(), injections via the Set* entry points, and flags
+  /// raised during the scan itself (kNeedsCleaning, kHasUCN). FinalizeToken()
+  /// snapshots them into the produced token.
+  TokenFlag token_flags_ = TokenFlag::kStartOfLine;
 };
 
 }  // namespace bcc
