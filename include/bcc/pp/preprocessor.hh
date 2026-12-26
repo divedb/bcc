@@ -321,10 +321,9 @@ class Preprocessor {
 
   /// Handles #line: parses a (macro-expanded) line number and optional filename
   /// and records the override in the SourceManager's line table.
-  void HandleLineDirective(Token& line_tok);
+  void HandleLineDirective();
   void HandleLineMarkerDirective(Token& line_number);
-  void HandleLineControlDirective(Token& directive, Token line_number,
-                                  bool expand_tokens);
+  void HandleLineControlDirective(Token line_number, bool expand_tokens);
 
   /// Handles #error (is_error) and #warning by emitting the rest of the line as
   /// a user diagnostic through the DiagnosticsEngine.

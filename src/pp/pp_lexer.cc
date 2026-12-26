@@ -1,5 +1,7 @@
 #include "bcc/pp/pp_lexer.hh"
 
+#include "bcc/common/string_util.hh"
+
 namespace bcc {
 
 PPLexer::PPLexer(SourceManager& sm, FileID fid, DiagnosticsEngine* diag)
@@ -8,8 +10,18 @@ PPLexer::PPLexer(SourceManager& sm, FileID fid, DiagnosticsEngine* diag)
 Token PPLexer::MakeEodToken(const Token& trivia) noexcept {
   // A zero-length marker at the terminating newline (or EOF). Its flags are
   // irrelevant to end-of-directive handling, so they are left cleared.
-  return Token{trivia.GetLocation(), TokenKind::kEod, trivia.GetLexeme().data(),
-               0u};
+  auto loc = trivia.GetLocation();
+  auto raw = trivia.GetLexeme();
+  // A newline token can start with one or more escaped newlines.
+  if (trivia.NeedsCleaning()) {
+    const char* end = raw.data() + raw.size();
+    while (auto length = LineSpliceLength(raw.data(), end)) {
+      raw.remove_prefix(length);
+    }
+    auto skipped = static_cast<uint32_t>(trivia.GetLexeme().size() - raw.size());
+    loc = SourceLocation(loc.GetOffset() + skipped);
+  }
+  return Token{loc, TokenKind::kEod, raw.data(), 0u};
 }
 
 Token PPLexer::Lex() {

@@ -892,8 +892,9 @@ std::optional<Token> TokenLexer::PasteTokens(const Token& lhs,
                                              const Token& rhs) {
   std::string text;
   text.reserve(lhs.GetLexeme().size() + rhs.GetLexeme().size());
-  text += lhs.GetLexeme();
-  text += rhs.GetLexeme();
+  std::string storage;
+  text += lhs.GetSpelling(storage);
+  text += rhs.GetSpelling(storage);
 
   const char* data = nullptr;
   SourceLocation loc = pp_.GetScratchBuffer().GetToken(text, data);
@@ -940,7 +941,8 @@ Token TokenLexer::StringifyArgument(const std::vector<Token>& arg_tokens) {
       if (spaced) text += ' ';
     }
 
-    std::string_view lex = t.GetLexeme();
+    std::string storage;
+    std::string_view lex = t.GetSpelling(storage);
     if (IsStringLiteralKind(t.GetKind()) || IsCharLiteralKind(t.GetKind())) {
       // Backslashes and quotes inside string/char literals are escaped.
       for (char c : lex) {

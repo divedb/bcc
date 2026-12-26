@@ -37,6 +37,15 @@ class ConditionalTest : public ::testing::Test {
 
 using V = std::vector<std::string>;
 
+TEST_F(ConditionalTest, LineSplicesInIntegerAndCharacterConstants) {
+  EXPECT_EQ(Run("#if 1\\\n2 == 12 && 'a\\ \t\r\n' == 'a'\nyes\n#endif\n"),
+            (V{"yes"}));
+}
+
+TEST_F(ConditionalTest, MacroLookupSkipsSplicesWithHorizontalWhitespace) {
+  EXPECT_EQ(Run("#define FOO 1\n#if F\\ \t\nOO\nyes\n#endif\n"), (V{"yes"}));
+}
+
 TEST_F(ConditionalTest, IfTrueKeepsBody) {
   EXPECT_EQ(Run("#if 1\nyes\n#endif\n"), (V{"yes"}));
 }

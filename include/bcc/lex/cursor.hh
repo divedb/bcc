@@ -68,19 +68,6 @@ class Cursor {
     return static_cast<std::size_t>(end_ - current_);
   }
 
-  bool IsLineSplice() const noexcept {
-    if (current_ >= end_ || current_[0] != '\\') return false;
-
-    // Clang accepts a backslash, optional horizontal whitespace, then a newline
-    // as a line splice (emitting a "backslash-newline separated by space"
-    // warning). The whitespace is part of the splice.
-    const char* p = current_ + 1;
-
-    while (p < end_ && (*p == ' ' || *p == '\t')) ++p;
-
-    return p < end_ && IsNewLine(*p);
-  }
-
   /// \brief Skips consecutive C/C++ backslash-newline line splices.
   ///
   /// Removes one or more line splices starting at the current position.
@@ -105,27 +92,9 @@ class Cursor {
   ///
   /// \return True if at least one line splice was skipped.
   bool SkipLineSplice() noexcept {
-    bool had_line_splice = false;
-
-    while (IsLineSplice()) {
-      ++current_;
-
-      // Skip any horizontal whitespace between the backslash and newline.
-      while (current_ < end_ && (*current_ == ' ' || *current_ == '\t'))
-        ++current_;
-
-      if (*current_ == '\r') {
-        ++current_;
-
-        if (current_ < end_ && *current_ == '\n') ++current_;
-      } else {
-        ++current_;
-      }
-
-      had_line_splice = true;
-    }
-
-    return had_line_splice;
+    const char* start = current_;
+    while (auto length = LineSpliceLength(current_, end_)) current_ += length;
+    return current_ != start;
   }
 
   const char* begin_;

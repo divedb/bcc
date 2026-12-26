@@ -46,6 +46,24 @@ class BufferedLexerTest : public ::testing::Test {
 
 //=== Line splice tests ===//
 
+TEST_F(BufferedLexerTest, SpellingSkipsConsecutiveSplicesAndPreservesRawBytes) {
+  constexpr std::string_view input = "f\\ \t\r\n\\\ro\\\no";
+  auto lexer = Lex(input);
+  Token tok = lexer.NextToken();
+  std::string storage;
+  EXPECT_EQ(tok.GetSpelling(storage), "foo");
+  EXPECT_EQ(tok.GetSpelling(), "foo");
+  EXPECT_EQ(tok.GetLexeme(), input);
+}
+
+TEST_F(BufferedLexerTest, UnsplicedSpellingBorrowsSource) {
+  auto lexer = Lex("\"a\\nb\"");
+  Token tok = lexer.NextToken();
+  std::string storage;
+  EXPECT_EQ(tok.GetSpelling(storage).data(), tok.GetLexeme().data());
+  EXPECT_EQ(tok.GetSpelling(), "\"a\\nb\"");
+}
+
 TEST_F(BufferedLexerTest, BackslashNewlineAtEndOfInput) {
   auto lexer = Lex("\\\n");
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 2, true, false, false});

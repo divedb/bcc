@@ -70,28 +70,6 @@ std::vector<std::string> NormalizeArgs(int argc, char** argv) {
   return args;
 }
 
-// Removes backslash-newline line splices from a raw lexeme so the emitted text
-// is the token's logical spelling.
-std::string CleanLexeme(std::string_view raw) {
-  if (raw.find('\\') == std::string_view::npos) return std::string(raw);
-  std::string out;
-  out.reserve(raw.size());
-  for (std::size_t i = 0; i < raw.size();) {
-    if (raw[i] == '\\' && i + 1 < raw.size()) {
-      std::size_t j = i + 1;
-      while (j < raw.size() && (raw[j] == ' ' || raw[j] == '\t')) ++j;
-      if (j < raw.size() && (raw[j] == '\n' || raw[j] == '\r')) {
-        char nl = raw[j];
-        i = j + 1;
-        if (nl == '\r' && i < raw.size() && raw[i] == '\n') ++i;
-        continue;
-      }
-    }
-    out += raw[i++];
-  }
-  return out;
-}
-
 // Builds the default dependency target for \p input: its basename with the
 // extension replaced by ".o".
 std::string DefaultTarget(std::string_view input) {
@@ -231,7 +209,8 @@ class TextPrinter {
     if (file_changed && !first_) FlushDefinesForFile(file_);
     FlushDefinesUpTo(file, line);
 
-    os_ << CleanLexeme(tok.GetLexeme());
+    std::string storage;
+    os_ << tok.GetSpelling(storage);
     line_ = line;
     file_ = file;
     first_ = false;

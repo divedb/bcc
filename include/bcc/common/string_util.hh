@@ -40,43 +40,28 @@ constexpr int HexDigitValue(uint32_t cp) noexcept {
   __builtin_unreachable();
 }
 
-/// Removes translation-phase backslash-newline splices from raw source text.
-/// Horizontal whitespace between the backslash and newline is accepted to
-/// match Cursor's extension behavior.
-inline std::string RemoveLineSplices(std::string_view raw) {
-  if (raw.find('\\') == std::string_view::npos) return std::string(raw);
+/// Returns the byte length of one splice, including optional spaces/tabs.
+inline std::size_t LineSpliceLength(const char* p, const char* end) noexcept {
+  if (p == end || *p != '\\') return 0;
+  const char* start = p++;
+  while (p != end && (*p == ' ' || *p == '\t')) ++p;
+  if (p == end || !IsNewLine(*p)) return 0;
+  if (*p++ == '\r' && p != end && *p == '\n') ++p;
+  return static_cast<std::size_t>(p - start);
+}
 
+/// Removes translation-phase backslash-newline splices in a single pass.
+inline std::string RemoveLineSplices(std::string_view raw) {
   std::string out;
   out.reserve(raw.size());
-
-  for (std::size_t i = 0; i < raw.size();) {
-    if (raw[i] == '\\') {
-      std::size_t newline = i + 1;
-
-      // C17 5.1.1.2 Translation phases
-      // Each instance of a backslash character (\) immediately followed by a
-      // new-line character is deleted, splicing physical source lines to form
-      // logical source lines. Only the last backslash on any physical source
-      // line shall be eligible for being part of such a splice. A source file
-      // that is not empty shall end in a new-line character, which shall not be
-      // immediately preceded by a backslash character before any such splicing
-      // takes place.
-      if (newline < raw.size() &&
-          IsNewLine(static_cast<unsigned char>(raw[newline]))) {
-        const char first = raw[newline++];
-
-        if (first == '\r' && newline < raw.size() && raw[newline] == '\n') {
-          ++newline;
-        }
-
-        i = newline;
-        continue;
-      }
+  const char* end = raw.data() + raw.size();
+  for (const char* p = raw.data(); p != end;) {
+    if (auto length = LineSpliceLength(p, end)) {
+      p += length;
+    } else {
+      out += *p++;
     }
-
-    out += raw[i++];
   }
-
   return out;
 }
 

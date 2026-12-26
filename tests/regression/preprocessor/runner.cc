@@ -173,8 +173,9 @@ struct BccResult {
 // first character of the next forms a longer punctuator, or when two
 // identifier/number characters meet.
 static bool WouldMerge(const Token& prev, const Token& next) {
-  std::string_view prev_spelling = prev.GetLexeme();
-  std::string_view next_spelling = next.GetLexeme();
+  std::string prev_storage, next_storage;
+  auto prev_spelling = prev.GetSpelling(prev_storage);
+  auto next_spelling = next.GetSpelling(next_storage);
 
   if (prev_spelling.empty() || next_spelling.empty()) return false;
 
@@ -216,40 +217,11 @@ static bool WouldMerge(const Token& prev, const Token& next) {
   return false;
 }
 
-// Strip backslash-newline line splices from a raw lexeme. Tokens that span a
-// splice carry kNeedsCleaning; clang -E joins them, so bcc must too.
+// Clang also decodes universal character names when printing identifiers.
 static std::string CleanLexeme(const Token& t) {
-  std::string_view raw = t.GetLexeme();
-
-  // Clang decodes \uXXXX/\UXXXXXXXX UCNs in identifier spellings when printing
-  // -E output; mirror that for identifier tokens.
-  if (t.GetKind() == TokenKind::kIdentifier && !t.NeedsCleaning()) {
-    return DecodeIdentifierUCNs(raw);
-  }
-
-  if (!t.NeedsCleaning()) return std::string(raw);
-
-  std::string out;
-  out.reserve(raw.size());
-
-  for (std::size_t i = 0; i < raw.size();) {
-    if (raw[i] == '\\' && i + 1 < raw.size()) {
-      std::size_t j = i + 1;
-
-      while (j < raw.size() && (raw[j] == ' ' || raw[j] == '\t')) ++j;
-
-      if (j < raw.size() && (raw[j] == '\n' || raw[j] == '\r')) {
-        char nl = raw[j];
-        i = j + 1;
-
-        if (nl == '\r' && i < raw.size() && raw[i] == '\n') ++i;
-
-        continue;
-      }
-    }
-    out += raw[i++];
-  }
-  return out;
+  if (!t.IsIdentifier()) return t.GetSpelling();
+  std::string storage;
+  return DecodeIdentifierUCNs(t.GetSpelling(storage));
 }
 
 static BccResult PreprocessWithBcc(const fs::path& file,

@@ -8,32 +8,6 @@
 
 namespace bcc {
 
-namespace {
-
-/// Strips backslash-newline splices from a raw token lexeme.
-std::string CleanSpelling(const Token& tok) {
-  std::string_view raw = tok.GetLexeme();
-  if (!tok.NeedsCleaning()) return std::string(raw);
-  std::string out;
-  out.reserve(raw.size());
-  for (std::size_t i = 0; i < raw.size();) {
-    if (raw[i] == '\\' && i + 1 < raw.size()) {
-      std::size_t j = i + 1;
-      while (j < raw.size() && (raw[j] == ' ' || raw[j] == '\t')) ++j;
-      if (j < raw.size() && (raw[j] == '\n' || raw[j] == '\r')) {
-        char nl = raw[j];
-        i = j + 1;
-        if (nl == '\r' && i < raw.size() && raw[i] == '\n') ++i;
-        continue;
-      }
-    }
-    out += raw[i++];
-  }
-  return out;
-}
-
-}  // namespace
-
 //===----------------------------------------------------------------------===//
 // Conversions (Clang: SemaExpr.cpp / SemaConversions).
 //===----------------------------------------------------------------------===//
@@ -368,7 +342,8 @@ ExprResult Sema::ActOnIdExpression(Scope* s, const IdentifierInfo* name,
 }
 
 ExprResult Sema::ActOnNumericConstant(const Token& tok) {
-  std::string spelling = CleanSpelling(tok);
+  std::string storage;
+  auto spelling = tok.GetSpelling(storage);
   NumericLiteralParser literal(spelling);
   if (literal.HadError()) {
     switch (literal.GetError()) {
@@ -452,7 +427,8 @@ ExprResult Sema::ActOnNumericConstant(const Token& tok) {
 }
 
 ExprResult Sema::ActOnCharacterConstant(const Token& tok) {
-  std::string spelling = CleanSpelling(tok);
+  std::string storage;
+  auto spelling = tok.GetSpelling(storage);
   CharLiteralParser literal(spelling, tok.GetLocation(), tok.GetKind(), diags_);
   if (literal.HadError()) return ExprError();
 
@@ -478,7 +454,7 @@ ExprResult Sema::ActOnStringLiteral(const std::vector<Token>& toks) {
   std::vector<StringLiteralParser::Piece> pieces;
   pieces.reserve(toks.size());
   for (const Token& t : toks) {
-    pieces.push_back({CleanSpelling(t), t.GetLocation(), t.GetKind()});
+    pieces.push_back({t.GetSpelling(), t.GetLocation(), t.GetKind()});
   }
   StringLiteralParser literal(pieces, diags_);
   if (literal.HadError()) return ExprError();

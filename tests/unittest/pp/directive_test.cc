@@ -95,6 +95,15 @@ TEST_F(DirectiveTest, LineBuiltinUsesInvocationSiteInsideMacro) {
 // #line
 //===----------------------------------------------------------------------===//
 
+TEST_F(DirectiveTest, LineDirectiveRemovesSplicesInNumberAndFilename) {
+  EXPECT_EQ(Spellings("#line 1\\\n2 \"ge\\\nn.y\"\n__FILE__ __LINE__\n"),
+            (V{"\"gen.y\"", "12"}));
+}
+
+TEST_F(DirectiveTest, LineDirectiveEndsAfterTrailingSplices) {
+  EXPECT_EQ(Spellings("#line 12 \\\n\\ \t\r\n\n__LINE__\n"), (V{"12"}));
+}
+
 TEST_F(DirectiveTest, LineDirectiveOverridesLineNumber) {
   EXPECT_EQ(Spellings("#line 100\n__LINE__\n__LINE__\n"), (V{"100", "101"}));
 }

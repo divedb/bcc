@@ -3,7 +3,6 @@
 #include <string>
 #include <string_view>
 
-#include "bcc/common/string_util.hh"
 #include "bcc/lex/token.hh"
 #include "bcc/pp/identifier_table.hh"
 #include "bcc/pp/macro_info.hh"
@@ -49,7 +48,8 @@ std::string FormatMacroDefine(const IdentifierInfo& name, const MacroInfo& macro
     } else if (t.HasLeadingSpace()) {
       out += ' ';
     }
-    out += RemoveLineSplices(t.GetLexeme());
+    std::string storage;
+    out += t.GetSpelling(storage);
   }
 
   return out;

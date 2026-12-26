@@ -44,6 +44,16 @@ class FunctionMacroTest : public ::testing::Test {
 
 using V = std::vector<std::string>;
 
+TEST_F(FunctionMacroTest, StringifyRemovesSplicesBeforeEscaping) {
+  EXPECT_EQ(Run("#define S(x) #x\nS(fo\\\no \"a\\ \t\r\nb\")"),
+            (V{"\"foo \\\"ab\\\"\""}));
+}
+
+TEST_F(FunctionMacroTest, PasteUsesLogicalSpellingOfBothOperands) {
+  EXPECT_EQ(Run("#define CAT(a,b) a##b\nCAT(f\\\no, o\\ \nbar)"),
+            (V{"foobar"}));
+}
+
 TEST_F(FunctionMacroTest, ExpandsSimpleFunctionLikeMacro) {
   EXPECT_EQ(Run("#define ADD(a, b) a + b\nADD(1, 2)"), (V{"1", "+", "2"}));
 }

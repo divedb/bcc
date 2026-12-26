@@ -1,8 +1,10 @@
 #pragma once
 
+#include <string>
 #include <string_view>
 
 #include "bcc/basic/source_location.hh"
+#include "bcc/common/string_util.hh"
 #include "bcc/lex/token_kind.hh"
 
 namespace bcc {
@@ -114,6 +116,20 @@ class Token {
   ///
   /// \return A view of the raw source bytes for this token.
   std::string_view GetLexeme() const noexcept { return {data_, length_}; }
+
+  /// Logical spelling after line splicing. The view borrows the raw source
+  /// or, when cleaning is needed, storage until its next modification.
+  std::string_view GetSpelling(std::string& storage) const {
+    if (!NeedsCleaning()) return GetLexeme();
+    storage = RemoveLineSplices(GetLexeme());
+    return storage;
+  }
+
+  /// Returns an owned spelling for callers that retain the text.
+  std::string GetSpelling() const {
+    if (!NeedsCleaning()) return std::string(GetLexeme());
+    return RemoveLineSplices(GetLexeme());
+  }
 
   bool IsStartOfLine() const noexcept {
     return HasFlag(TokenFlag::kStartOfLine);

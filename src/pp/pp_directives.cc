@@ -19,13 +19,6 @@ namespace bcc {
 
 namespace {
 
-std::string CleanTokenSpelling(const Token& token) {
-  if (token.NeedsCleaning()) {
-    return RemoveLineSplices(token.GetLexeme());
-  }
-  return std::string(token.GetLexeme());
-}
-
 const char* ElifKeywordName(PPKeyword kw) {
   switch (kw) {
     case PPKeyword::kElifdef:
@@ -208,7 +201,7 @@ void Preprocessor::HandleNamedDirective(Token& directive) {
       HandleIdentDirective(directive);
       return;
     case PPKeyword::kLine:
-      HandleLineDirective(directive);
+      HandleLineDirective();
       return;
     case PPKeyword::kError:
       HandleUserDiagnosticDirective(directive, /*is_error=*/true);
@@ -454,7 +447,7 @@ std::optional<Preprocessor::HeaderName> Preprocessor::ParseHeaderName() {
   bool consumed_to_eod = false;
 
   if (filename_tok.GetKind() == TokenKind::kHeaderName) {
-    std::string spelling = CleanTokenSpelling(filename_tok);
+    std::string spelling = filename_tok.GetSpelling();
     std::string_view raw = spelling;
     header.is_angled = raw.front() == '<';
     header.filename = std::string(raw.substr(1, raw.size() - 2));
@@ -632,7 +625,7 @@ bool Preprocessor::InterpretExpandedHeader(const std::vector<Token>& toks,
   if (n == 0) return false;
 
   if (n == 1 && IsStringLiteralKind(toks[0].GetKind())) {
-    std::string spelling = CleanTokenSpelling(toks[0]);
+    std::string spelling = toks[0].GetSpelling();
     std::string_view raw = spelling;
     // Skip an encoding prefix to find the opening quote.
     std::size_t q = raw.find('"');
@@ -650,7 +643,7 @@ bool Preprocessor::InterpretExpandedHeader(const std::vector<Token>& toks,
     filename.clear();
 
     for (std::size_t i = 1; i + 1 < n; ++i) {
-      filename += CleanTokenSpelling(toks[i]);
+      filename += toks[i].GetSpelling();
     }
 
     is_angled = true;
@@ -856,7 +849,7 @@ void Preprocessor::HandlePragmaMessageLike(const Token& pragma_tok,
     }
 
     if (IsStringLiteralKind(t.GetKind())) {
-      concatenated += DecodeStringLiteralBytes(t.GetLexeme());
+      concatenated += DecodeStringLiteralBytes(t.GetSpelling());
       seen_string = true;
       continue;
     }
@@ -974,7 +967,7 @@ bool Preprocessor::HandlePragmaOperator(Token& tok) {
     return true;  // malformed: consume silently.
   }
 
-  std::string decoded = DecodeStringLiteralBytes(str->GetLexeme());
+  std::string decoded = DecodeStringLiteralBytes(str->GetSpelling());
   std::string src = "#pragma " + decoded + "\n";
 
   FileID fid = sm_.CreateFileID("<_Pragma>", src, tok.GetLocation());
@@ -1042,7 +1035,7 @@ void Preprocessor::HandlePragmaDependency() {
     return;
   }
 
-  std::string_view raw = filename_tok.GetLexeme();
+  std::string raw = filename_tok.GetSpelling();
   std::string filename;
   if (raw.size() >= 2 && raw.front() == '"' && raw.back() == '"') {
     filename = std::string(raw.substr(1, raw.size() - 2));
@@ -1118,7 +1111,7 @@ void Preprocessor::HandlePushMacroPragma() {
     return;
   }
 
-  std::string_view raw = tok.GetLexeme();
+  std::string raw = tok.GetSpelling();
   std::string name;
   if (raw.size() >= 2 && raw.front() == '"' && raw.back() == '"') {
     name = std::string(raw.substr(1, raw.size() - 2));
@@ -1159,7 +1152,7 @@ void Preprocessor::HandlePopMacroPragma() {
     return;
   }
 
-  std::string_view raw = tok.GetLexeme();
+  std::string raw = tok.GetSpelling();
   std::string name;
   if (raw.size() >= 2 && raw.front() == '"' && raw.back() == '"') {
     name = std::string(raw.substr(1, raw.size() - 2));
@@ -1254,21 +1247,18 @@ std::string DecodeStringLiteral(std::string_view lexeme) {
 
 }  // namespace
 
-void Preprocessor::HandleLineDirective(Token& line_tok) {
+void Preprocessor::HandleLineDirective() {
   NoteNonGuardDirectiveAtFileScope();
   Token line_number = LexDirectiveToken();
-  HandleLineControlDirective(line_tok, line_number,
-                             /*expand_tokens=*/true);
+  HandleLineControlDirective(line_number, /*expand_tokens=*/true);
 }
 
 void Preprocessor::HandleLineMarkerDirective(Token& line_number) {
   NoteNonGuardDirectiveAtFileScope();
-  HandleLineControlDirective(line_number, line_number,
-                             /*expand_tokens=*/false);
+  HandleLineControlDirective(line_number, /*expand_tokens=*/false);
 }
 
-void Preprocessor::HandleLineControlDirective(Token& directive,
-                                              Token line_number,
+void Preprocessor::HandleLineControlDirective(Token line_number,
                                               bool expand_tokens) {
   auto lex_token = [&] {
     return expand_tokens ? LexDirectiveToken() : cur_lexer_->Lex();
@@ -1277,7 +1267,7 @@ void Preprocessor::HandleLineControlDirective(Token& directive,
   unsigned line_no = 0;
 
   if (line_number.GetKind() != TokenKind::kNumericConstant ||
-      !ParseLineNumber(line_number.GetLexeme(), line_no)) {
+      !ParseLineNumber(line_number.GetSpelling(), line_no)) {
     diags_.Report(line_number.GetLocation(),
                   diag::err_pp_line_requires_integer);
 
@@ -1294,7 +1284,7 @@ void Preprocessor::HandleLineControlDirective(Token& directive,
   bool have_filename = false;
 
   if (next.GetKind() == TokenKind::kStringLiteral) {
-    filename = DecodeStringLiteral(next.GetLexeme());
+    filename = DecodeStringLiteral(next.GetSpelling());
     have_filename = true;
     next = lex_token();
   } else if (next.GetKind() != TokenKind::kEod &&
@@ -1305,15 +1295,14 @@ void Preprocessor::HandleLineControlDirective(Token& directive,
     return;
   }
 
-  // Ignore (but consume) any tokens after a well-formed directive.
-  if (next.GetKind() != TokenKind::kEod && next.GetKind() != TokenKind::kEOF) {
-    DiscardUntilEndOfDirective();
+  // Anchor the override at the terminating newline. A spliced directive
+  // can span multiple physical lines, even when its arguments are macros.
+  while (!next.IsOneOf({TokenKind::kEod, TokenKind::kEOF})) {
+    next = cur_lexer_->Lex();
   }
 
-  // Anchor the override on the directive's own line (always a file location),
-  // not the number token, which may have come from a macro or scratch buffer.
   sm_.AddLineDirective(
-      directive.GetLocation(), line_no,
+      next.GetLocation(), line_no,
       have_filename ? std::string_view{filename} : std::string_view{});
 }
 
@@ -1329,7 +1318,7 @@ void Preprocessor::HandleUserDiagnosticDirective(Token& tok, bool is_error) {
        t = cur_lexer_->Lex()) {
     if (!first && t.HasLeadingSpace()) message += ' ';
 
-    message += t.GetLexeme();
+    message += t.GetSpelling();
     first = false;
   }
 

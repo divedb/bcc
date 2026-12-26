@@ -348,13 +348,8 @@ bool Preprocessor::HandleEndOfFile(const Token& eof_tok, Token& result) {
 }
 
 IdentifierInfo* Preprocessor::ResolveIdentifier(Token& tok) {
-  IdentifierInfo* info;
-
-  if (tok.NeedsCleaning()) [[unlikely]] {
-    info = &identifiers_.Get(RemoveLineSplices(tok.GetLexeme()));
-  } else {
-    info = &identifiers_.Get(tok.GetLexeme());
-  }
+  std::string storage;
+  IdentifierInfo* info = &identifiers_.Get(tok.GetSpelling(storage));
 
   tok.SetIdentifierInfo(info);
   // Promote to the keyword kind when the spelling is a keyword; a no-op

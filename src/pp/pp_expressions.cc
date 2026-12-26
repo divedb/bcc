@@ -1,5 +1,6 @@
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <string_view>
 
 #include "bcc/basic/diagnostic.hh"
@@ -29,7 +30,8 @@ struct PPValue {
 PPValue ParseIntegerConstant(const Token& tok, DiagnosticsEngine& diags,
                              bool& ok) {
   ok = true;
-  NumericLiteralParser literal(tok.GetLexeme());
+  std::string storage;
+  NumericLiteralParser literal(tok.GetSpelling(storage));
   if (literal.HadError()) {
     diags.Report(tok.GetLocation(), diag::err_pp_invalid_integer_constant);
     ok = false;
@@ -69,7 +71,8 @@ PPValue ParseIntegerConstant(const Token& tok, DiagnosticsEngine& diags,
 
 /// Parses a character-constant token into its integer value.
 PPValue ParseCharConstant(const Token& tok) {
-  std::string_view s = tok.GetLexeme();
+  std::string storage;
+  std::string_view s = tok.GetSpelling(storage);
   // Skip an encoding prefix (L, u, U, u8) and the opening quote.
   std::size_t i = 0;
   while (i < s.size() && s[i] != '\'') ++i;
