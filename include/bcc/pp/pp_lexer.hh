@@ -117,13 +117,13 @@ struct PPConditionalInfo {
 
 /// \brief Preprocessor-facing lexer for a single source file.
 ///
-/// PPLexer wraps a BufferedLexer and adapts its raw preprocessing-token stream
+/// PPLexer wraps a Lexer and adapts its raw preprocessing-token stream
 /// (which includes whitespace, comments, and newlines) into the trivia-free
 /// stream the preprocessor expects:
 ///
 ///   * Whitespace and comment tokens are dropped. Their presence is already
 ///     reflected in the following token's kLeadingSpace / kStartOfLine flags,
-///     which the underlying BufferedLexer maintains, so no flag recomputation
+///     which the underlying Lexer maintains, so no flag recomputation
 ///     is needed here.
 ///   * Newlines are dropped as well, except while a preprocessing directive is
 ///     being parsed, in which case the terminating newline becomes a single
@@ -227,7 +227,7 @@ class PPLexer {
   /// EOF token that terminated the directive).
   static Token MakeEodToken(const Token& trivia) noexcept;
 
-  BufferedLexer lexer_;
+  Lexer lexer_;
   FileID fid_;
   MultipleIncludeOpt mio_;
   bool parsing_preprocessor_directive_ = false;

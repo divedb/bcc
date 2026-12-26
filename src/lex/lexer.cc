@@ -1,5 +1,6 @@
 #include "bcc/lex/lexer.hh"
 
+#include <array>
 #include <cassert>
 #include <cstring>
 #include <optional>
@@ -26,37 +27,32 @@ constexpr bool IsExponentIntroducer(uint32_t ch) noexcept {
   return ch == 'e' || ch == 'E' || ch == 'p' || ch == 'P';
 }
 
-constexpr bool IsPunctuatorStart(uint32_t ch) noexcept {
-  switch (ch) {
-    case '.':
-    case '<':
-    case '>':
-    case '-':
-    case '+':
-    case '*':
-    case '/':
-    case '%':
-    case '&':
-    case '|':
-    case '^':
-    case '~':
-    case '!':
-    case '=':
-    case '?':
-    case ':':
-    case ';':
-    case ',':
-    case '#':
-    case '[':
-    case ']':
-    case '(':
-    case ')':
-    case '{':
-    case '}':
-      return true;
-    default:
-      return false;
+struct PunctuatorSpelling {
+  std::string_view spelling;
+  TokenKind kind;
+};
+
+// Generated from token_kinds.def in maximal-munch order: the first table
+// entry whose whole spelling matches is the token to produce.
+constexpr PunctuatorSpelling kPunctuators[] = {
+#define PUNCTUATOR(id, spelling, name) {spelling, TokenKind::id},
+#include "bcc/lex/token_kinds.def"
+};
+
+// First-byte set derived from the same table, so the dispatch predicate and
+// the match loop below share a single source of truth.
+constexpr auto kPunctuatorLeadBytes = [] {
+  std::array<bool, 256> leads{};
+
+  for (const PunctuatorSpelling& p : kPunctuators) {
+    leads[static_cast<unsigned char>(p.spelling[0])] = true;
   }
+
+  return leads;
+}();
+
+constexpr bool IsPunctuatorStart(uint32_t ch) noexcept {
+  return ch < 256 && kPunctuatorLeadBytes[ch];
 }
 
 struct LiteralPrefix {
@@ -174,7 +170,7 @@ DecodedChar DecodeUCN(Cursor& cursor) noexcept {
 
 }  // namespace
 
-BufferedLexer::BufferedLexer(SourceManager& sm, FileID fid,
+Lexer::Lexer(SourceManager& sm, FileID fid,
                              DiagnosticsEngine* diag)
     : sm_(sm),
       fid_(fid),
@@ -185,11 +181,11 @@ BufferedLexer::BufferedLexer(SourceManager& sm, FileID fid,
       has_leading_space_(false),
       leading_empty_macro_next_(false) {}
 
-Token BufferedLexer::NextToken() { return Lex(false); }
+Token Lexer::NextToken() { return Lex(false); }
 
-Token BufferedLexer::LexHeaderName() { return Lex(true); }
+Token Lexer::LexHeaderName() { return Lex(true); }
 
-Token BufferedLexer::Lex(bool recognize_header_name) {
+Token Lexer::Lex(bool recognize_header_name) {
   while (!cursor_.AtEnd() && *cursor_.Current() == '\0') {
     // Clang ignores raw NUL bytes in the source, but they still behave like
     // separating whitespace for the following token's LeadingSpace state.
@@ -213,7 +209,7 @@ Token BufferedLexer::Lex(bool recognize_header_name) {
   return token;
 }
 
-void BufferedLexer::InitializeTokenFlags() noexcept {
+void Lexer::InitializeTokenFlags() noexcept {
   current_token_flags_ = TokenFlag::kNone;
 
   if (is_at_start_of_line_) current_token_flags_ |= TokenFlag::kStartOfLine;
@@ -224,7 +220,7 @@ void BufferedLexer::InitializeTokenFlags() noexcept {
   }
 }
 
-void BufferedLexer::UpdateLexerState(TokenKind kind) noexcept {
+void Lexer::UpdateLexerState(TokenKind kind) noexcept {
   switch (kind) {
     case TokenKind::kWhitespace:
     case TokenKind::kComment:
@@ -241,7 +237,7 @@ void BufferedLexer::UpdateLexerState(TokenKind kind) noexcept {
   }
 }
 
-Token BufferedLexer::LexHeaderNameBody(Cursor after_open, char close) noexcept {
+Token Lexer::LexHeaderNameBody(Cursor after_open, char close) {
   // Scan on a copy so an unterminated name can fall back to the ordinary token
   // beginning at the opening delimiter. Cursor::Next applies translation-phase
   // line splicing and propagates kNeedsCleaning through FinalizeToken.
@@ -276,7 +272,7 @@ Token BufferedLexer::LexHeaderNameBody(Cursor after_open, char close) noexcept {
 //
 // Precondition: The first character of the pp-number has already been consumed
 //               and is either a digit or a '.' followed by a digit.
-Token BufferedLexer::LexNumericConstant(Cursor cursor) noexcept {
+Token Lexer::LexNumericConstant(Cursor cursor) {
   while (!cursor.AtEnd()) {
     Cursor candidate = cursor;
     DecodedChar ch = candidate.Next();
@@ -297,23 +293,12 @@ Token BufferedLexer::LexNumericConstant(Cursor cursor) noexcept {
 
     if (cp == '\\') {
       // A \uXXXX / \UXXXXXXXX UCN is part of the pp-number spelling (clang
-      // keeps it literal even when it forms an invalid suffix).
-      const char* p = candidate.Current();
-
-      if (p < candidate.End() && (*p == 'u' || *p == 'U')) {
-        int digits = (*p == 'u') ? 4 : 8;
-        const char* h = p + 1;
-        bool ok = (h + digits <= candidate.End());
-
-        for (int k = 0; ok && k < digits; ++k) {
-          ok = IsHexDigit(static_cast<unsigned char>(h[k]));
-        }
-
-        if (ok) {
-          candidate.Advance(static_cast<std::size_t>(1 + digits));
-          cursor = candidate;
-          continue;
-        }
+      // keeps it literal even when it forms an invalid suffix). DecodeUCN
+      // restores candidate on failure, leaving the pp-number before the
+      // backslash.
+      if (DecodeUCN(candidate).IsValid()) {
+        cursor = candidate;
+        continue;
       }
 
       break;
@@ -330,8 +315,8 @@ Token BufferedLexer::LexNumericConstant(Cursor cursor) noexcept {
   return FinalizeToken(TokenKind::kNumericConstant, cursor);
 }
 
-Token BufferedLexer::LexPPNumberOrPeriod(Cursor cursor,
-                                         uint32_t lead) noexcept {
+Token Lexer::LexPPNumberOrPeriod(Cursor cursor,
+                                         uint32_t lead) {
   if (IsDigit(lead)) return LexNumericConstant(cursor);
 
   assert(lead == '.' &&
@@ -348,19 +333,7 @@ Token BufferedLexer::LexPPNumberOrPeriod(Cursor cursor,
   return LexPunctuator(saved_cursor, lead);
 }
 
-Token BufferedLexer::LexPunctuator(Cursor cursor, uint32_t lead) noexcept {
-  struct PunctuatorSpelling {
-    std::string_view spelling;
-    TokenKind kind;
-  };
-
-  // Generated from token_kinds.def in maximal-munch order: the first table
-  // entry whose whole spelling matches is the token to produce.
-  static constexpr PunctuatorSpelling kPunctuators[] = {
-#define PUNCTUATOR(id, spelling, name) {spelling, TokenKind::id},
-#include "bcc/lex/token_kinds.def"
-  };
-
+Token Lexer::LexPunctuator(Cursor cursor, uint32_t lead) {
   for (auto& punc : kPunctuators) {
     if (lead != static_cast<unsigned char>(punc.spelling[0])) continue;
 
@@ -395,7 +368,7 @@ Token BufferedLexer::LexPunctuator(Cursor cursor, uint32_t lead) noexcept {
 // Precondition: The first character of the identifier has already been
 //               consumed. `has_ucn` records whether that first character
 //               came from a \uXXXX or \UXXXXXXXX escape.
-Token BufferedLexer::LexIdentifier(Cursor cursor, bool has_ucn) noexcept {
+Token Lexer::LexIdentifier(Cursor cursor, bool has_ucn) {
   while (!cursor.AtEnd()) {
     Cursor saved_cursor = cursor;
     DecodedChar ch = cursor.Next();
@@ -435,8 +408,8 @@ Token BufferedLexer::LexIdentifier(Cursor cursor, bool has_ucn) noexcept {
 // Scans forward to find the matching closing delimiter, treating backslash as
 // an escape that skips one character. Returns the token with `kind` on success.
 // Returns kUnknown for unterminated literals (unescaped newline or EOF).
-Token BufferedLexer::LexDelimitedLiteral(Cursor cursor, TokenKind kind,
-                                         char delimiter) noexcept {
+Token Lexer::LexDelimitedLiteral(Cursor cursor, TokenKind kind,
+                                         char delimiter) {
   while (!cursor.AtEnd()) {
     Cursor saved = cursor;
     DecodedChar ch = cursor.Next();
@@ -479,8 +452,8 @@ Token BufferedLexer::LexDelimitedLiteral(Cursor cursor, TokenKind kind,
   return FinalizeToken(TokenKind::kUnknown, cursor);
 }
 
-Token BufferedLexer::LexDelimitedLiteralOrIdentifier(Cursor cursor,
-                                                     uint32_t lead) noexcept {
+Token Lexer::LexDelimitedLiteralOrIdentifier(Cursor cursor,
+                                                     uint32_t lead) {
   if (auto prefix = TryClassifyLiteralPrefix(cursor, lead)) {
     return LexDelimitedLiteral(prefix->body, prefix->kind, prefix->delimiter);
   }
@@ -488,7 +461,7 @@ Token BufferedLexer::LexDelimitedLiteralOrIdentifier(Cursor cursor,
   return LexIdentifier(cursor);
 }
 
-Token BufferedLexer::LexMultiLineComment(Cursor cursor) noexcept {
+Token Lexer::LexMultiLineComment(Cursor cursor) {
   bool seen_asterisk = false;
 
   while (!cursor.AtEnd()) {
@@ -513,7 +486,7 @@ Token BufferedLexer::LexMultiLineComment(Cursor cursor) noexcept {
   return FinalizeToken(TokenKind::kUnknown, cursor);
 }
 
-Token BufferedLexer::LexSingleLineComment(Cursor cursor) noexcept {
+Token Lexer::LexSingleLineComment(Cursor cursor) {
   while (!cursor.AtEnd()) {
     Cursor saved_cursor = cursor;
     DecodedChar ch = cursor.Next();
@@ -534,7 +507,7 @@ Token BufferedLexer::LexSingleLineComment(Cursor cursor) noexcept {
 
 // precondition: The first character of the token has already been consumed
 //               and is a '/'.
-Token BufferedLexer::LexCommentOrSlash(Cursor cursor) noexcept {
+Token Lexer::LexCommentOrSlash(Cursor cursor) {
   Cursor saved_cursor = cursor;
   DecodedChar ch = cursor.Next();
 
@@ -549,7 +522,7 @@ Token BufferedLexer::LexCommentOrSlash(Cursor cursor) noexcept {
   return LexMultiLineComment(cursor);
 }
 
-Token BufferedLexer::LexNewLine(Cursor cursor, uint32_t lead) noexcept {
+Token Lexer::LexNewLine(Cursor cursor, uint32_t lead) {
   // Handle \r\n as a single newline token.
   if (lead == '\r' && !cursor.AtEnd() && *cursor.Current() == '\n') {
     cursor.Advance();
@@ -560,7 +533,7 @@ Token BufferedLexer::LexNewLine(Cursor cursor, uint32_t lead) noexcept {
 
 // Precondition: The first character of the token has already been consumed
 //               and is a whitespace character.
-Token BufferedLexer::LexWhiteSpace(Cursor cursor) noexcept {
+Token Lexer::LexWhiteSpace(Cursor cursor) {
   while (!cursor.AtEnd()) {
     Cursor saved_cursor = cursor;
     DecodedChar ch = cursor.Next();
@@ -580,13 +553,13 @@ Token BufferedLexer::LexWhiteSpace(Cursor cursor) noexcept {
   return FinalizeToken(TokenKind::kWhitespace, cursor);
 }
 
-SourceLocation BufferedLexer::CurrentTokenLoc() const noexcept {
+SourceLocation Lexer::CurrentTokenLoc() const noexcept {
   uint32_t offset = static_cast<uint32_t>(cursor_.Current() - cursor_.Begin());
 
   return sm_.GetLocForOffset(fid_, offset);
 }
 
-Token BufferedLexer::EOFToken() noexcept {
+Token Lexer::EOFToken() noexcept {
   uint32_t local_offset =
       static_cast<uint32_t>(cursor_.End() - cursor_.Begin());
 
@@ -594,7 +567,7 @@ Token BufferedLexer::EOFToken() noexcept {
                cursor_.End(), 0u, current_token_flags_};
 }
 
-Token BufferedLexer::FinalizeToken(TokenKind kind, Cursor cursor) noexcept {
+Token Lexer::FinalizeToken(TokenKind kind, Cursor cursor) noexcept {
   const char* start = cursor_.Current();
   const char* end = cursor.Current();
   uint32_t length = static_cast<uint32_t>(end - start);
@@ -609,7 +582,7 @@ Token BufferedLexer::FinalizeToken(TokenKind kind, Cursor cursor) noexcept {
   return Token{loc, kind, start, length, current_token_flags_};
 }
 
-Token BufferedLexer::LexToken(bool recognize_header_name) noexcept {
+Token Lexer::LexToken(bool recognize_header_name) {
   Cursor lookahead = cursor_;
   DecodedChar ch = lookahead.Next();
 
@@ -723,7 +696,7 @@ const char* NextLineStart(const char* p, const char* end) noexcept {
 // is followed by horizontal whitespace, a newline, or EOF — i.e. it is a
 // conflict-marker line, not merely a prefix of one.
 bool LineIsMarker(const char* p, const char* end, const char* marker,
-                  std::size_t len) noexcept {
+                  std::size_t len) {
   if (static_cast<std::size_t>(end - p) < len) return false;
   if (std::memcmp(p, marker, len) != 0) return false;
 
@@ -734,7 +707,7 @@ bool LineIsMarker(const char* p, const char* end, const char* marker,
 
 }  // namespace
 
-bool BufferedLexer::ApplyConflictSkips() noexcept {
+bool Lexer::ApplyConflictSkips() noexcept {
   const char* p = cursor_.Current();
 
   for (const auto& s : conflict_skips_) {
@@ -750,7 +723,7 @@ bool BufferedLexer::ApplyConflictSkips() noexcept {
   return false;
 }
 
-bool BufferedLexer::TryConflictMarker() noexcept {
+bool Lexer::TryConflictMarker() {
   const char* p = cursor_.Current();
   const char* end = cursor_.End();
 

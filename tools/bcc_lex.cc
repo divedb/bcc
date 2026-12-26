@@ -75,7 +75,7 @@ int DumpTokens(const Options& opts) {
     return 1;
   }
   auto fid = sm.CreateFileID(*entry);
-  bcc::BufferedLexer lexer(sm, fid, &diag);
+  bcc::Lexer lexer(sm, fid, &diag);
 
   for (;;) {
     bcc::Token tok = lexer.NextToken();

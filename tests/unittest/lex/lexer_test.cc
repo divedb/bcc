@@ -40,16 +40,16 @@ std::string MakeBytes(std::initializer_list<char> bytes) {
   return {bytes.begin(), bytes.end()};
 }
 
-class BufferedLexerTest : public ::testing::Test {
+class LexerTest : public ::testing::Test {
  protected:
   FileManager fm_;
   SourceManager sm_{fm_};
   uint32_t base_ = 0;
 
-  BufferedLexer Lex(std::string_view input) {
+  Lexer Lex(std::string_view input) {
     FileID fid = sm_.CreateFileID("", std::string(input));
     base_ = sm_.GetLocForStartOfFile(fid).GetOffset();
-    return BufferedLexer(sm_, fid);
+    return Lexer(sm_, fid);
   }
 
   void ExpectToken(const Token& token, const ExpectedToken& expected) {
@@ -66,7 +66,7 @@ class BufferedLexerTest : public ::testing::Test {
 
 //=== Line splice tests ===//
 
-TEST_F(BufferedLexerTest, SpellingSkipsConsecutiveSplicesAndPreservesRawBytes) {
+TEST_F(LexerTest, SpellingSkipsConsecutiveSplicesAndPreservesRawBytes) {
   constexpr std::string_view input = "f\\ \t\r\n\\\ro\\\no";
   auto lexer = Lex(input);
   Token tok = lexer.NextToken();
@@ -76,7 +76,7 @@ TEST_F(BufferedLexerTest, SpellingSkipsConsecutiveSplicesAndPreservesRawBytes) {
   EXPECT_EQ(tok.GetLexeme(), input);
 }
 
-TEST_F(BufferedLexerTest, UnsplicedSpellingBorrowsSource) {
+TEST_F(LexerTest, UnsplicedSpellingBorrowsSource) {
   auto lexer = Lex("\"a\\nb\"");
   Token tok = lexer.NextToken();
   std::string storage;
@@ -84,19 +84,19 @@ TEST_F(BufferedLexerTest, UnsplicedSpellingBorrowsSource) {
   EXPECT_EQ(tok.GetSpelling(), "\"a\\nb\"");
 }
 
-TEST_F(BufferedLexerTest, BackslashNewlineAtEndOfInput) {
+TEST_F(LexerTest, BackslashNewlineAtEndOfInput) {
   auto lexer = Lex("\\\n");
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 2, true, false, false});
 }
 
-TEST_F(BufferedLexerTest, BackslashAtEndOfInput) {
+TEST_F(LexerTest, BackslashAtEndOfInput) {
   auto lexer = Lex("\\");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kUnknown, "\\", 0, true, false, false});
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 1, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, LineSpliceBeforeFirstToken) {
+TEST_F(LexerTest, LineSpliceBeforeFirstToken) {
   const std::string input = MakeBytes({'\\', '\n', 'i', 'n', 't'});
   auto lexer = Lex(input);
   ExpectToken(lexer.NextToken(),
@@ -104,7 +104,7 @@ TEST_F(BufferedLexerTest, LineSpliceBeforeFirstToken) {
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 5, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, ConsecutiveLineSplicesBeforeToken) {
+TEST_F(LexerTest, ConsecutiveLineSplicesBeforeToken) {
   const std::string input = MakeBytes({'\\', '\n', '\\', '\n', 'i', 'n', 't'});
   auto lexer = Lex(input);
   ExpectToken(lexer.NextToken(),
@@ -112,7 +112,7 @@ TEST_F(BufferedLexerTest, ConsecutiveLineSplicesBeforeToken) {
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 7, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, LineSpliceBetweenPunctuatorChars) {
+TEST_F(LexerTest, LineSpliceBetweenPunctuatorChars) {
   const std::string input = MakeBytes({'+', '\\', '\n', '='});
   auto lexer = Lex(input);
   ExpectToken(lexer.NextToken(),
@@ -120,7 +120,7 @@ TEST_F(BufferedLexerTest, LineSpliceBetweenPunctuatorChars) {
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 4, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, LineSpliceInsidePunctuatorUsesLongestMatch) {
+TEST_F(LexerTest, LineSpliceInsidePunctuatorUsesLongestMatch) {
   const std::string input = MakeBytes({'<', '\\', '\n', '<', '='});
   auto lexer = Lex(input);
   ExpectToken(lexer.NextToken(),
@@ -128,7 +128,7 @@ TEST_F(BufferedLexerTest, LineSpliceInsidePunctuatorUsesLongestMatch) {
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 5, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, LineSpliceBetweenCommentSlashes) {
+TEST_F(LexerTest, LineSpliceBetweenCommentSlashes) {
   const std::string input = MakeBytes({'/', '\\', '\n', '/', 'x'});
   const std::string comment = MakeBytes({'/', '\\', '\n', '/', 'x'});
   auto lexer = Lex(input);
@@ -137,7 +137,7 @@ TEST_F(BufferedLexerTest, LineSpliceBetweenCommentSlashes) {
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 5, true, true, false});
 }
 
-TEST_F(BufferedLexerTest, LineSpliceBetweenSlashAndStarStartsBlockComment) {
+TEST_F(LexerTest, LineSpliceBetweenSlashAndStarStartsBlockComment) {
   const std::string input = MakeBytes({'/', '\\', '\n', '*', 'x', '*', '/'});
   const std::string comment = input;
   auto lexer = Lex(input);
@@ -146,7 +146,7 @@ TEST_F(BufferedLexerTest, LineSpliceBetweenSlashAndStarStartsBlockComment) {
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 7, true, true, false});
 }
 
-TEST_F(BufferedLexerTest, SingleBackslashBetweenTokens) {
+TEST_F(LexerTest, SingleBackslashBetweenTokens) {
   auto lexer = Lex("\\\\");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kUnknown, "\\", 0, true, false, false});
@@ -155,7 +155,7 @@ TEST_F(BufferedLexerTest, SingleBackslashBetweenTokens) {
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 2, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, BackslashVariantsAtEndOfInput) {
+TEST_F(LexerTest, BackslashVariantsAtEndOfInput) {
   // Line comment ending with backslash-newline at EOF.
   {
     const std::string input =
@@ -208,14 +208,14 @@ TEST_F(BufferedLexerTest, BackslashVariantsAtEndOfInput) {
   }
 }
 
-TEST_F(BufferedLexerTest, CharLiteralBackslashAtEndOfInput) {
+TEST_F(LexerTest, CharLiteralBackslashAtEndOfInput) {
   auto lexer = Lex("'a\\");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kUnknown, "'a\\", 0, true, false, false});
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 3, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, CharLiteralEscapeThenLineSplice) {
+TEST_F(LexerTest, CharLiteralEscapeThenLineSplice) {
   // Input bytes:  '  \  \  \n  '
   //
   // After C phase 2 the \<newline> at bytes 2-3 is deleted, leaving '\''.
@@ -233,28 +233,28 @@ TEST_F(BufferedLexerTest, CharLiteralEscapeThenLineSplice) {
 
 //=== PP-number tests ===//
 
-TEST_F(BufferedLexerTest, PpNumberHexFloat) {
+TEST_F(LexerTest, PpNumberHexFloat) {
   auto lexer = Lex("0x1.2p3");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kNumericConstant, "0x1.2p3", 0, true, false, false});
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 7, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, PpNumberMultipleDots) {
+TEST_F(LexerTest, PpNumberMultipleDots) {
   auto lexer = Lex("1.2.3");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kNumericConstant, "1.2.3", 0, true, false, false});
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 5, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, PpNumberEndingWithExponentSign) {
+TEST_F(LexerTest, PpNumberEndingWithExponentSign) {
   auto lexer = Lex("1e+");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kNumericConstant, "1e+", 0, true, false, false});
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 3, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, PpNumberExponentWithoutSign) {
+TEST_F(LexerTest, PpNumberExponentWithoutSign) {
   auto lexer = Lex("1e5 1E5");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kNumericConstant, "1e5", 0, true, false, false});
@@ -265,49 +265,49 @@ TEST_F(BufferedLexerTest, PpNumberExponentWithoutSign) {
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 7, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, PpNumberExponentContinueWithDot) {
+TEST_F(LexerTest, PpNumberExponentContinueWithDot) {
   auto lexer = Lex("1e0.5");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kNumericConstant, "1e0.5", 0, true, false, false});
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 5, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, PpNumberExponentWithLetterSuffix) {
+TEST_F(LexerTest, PpNumberExponentWithLetterSuffix) {
   auto lexer = Lex("1e5x");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kNumericConstant, "1e5x", 0, true, false, false});
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 4, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, PpNumberExponentSignWithUnderscore) {
+TEST_F(LexerTest, PpNumberExponentSignWithUnderscore) {
   auto lexer = Lex("1e+_5");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kNumericConstant, "1e+_5", 0, true, false, false});
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 5, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, PpNumberUnderscore) {
+TEST_F(LexerTest, PpNumberUnderscore) {
   auto lexer = Lex("1_2");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kNumericConstant, "1_2", 0, true, false, false});
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 3, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, PpNumberExponentWithHexDigits) {
+TEST_F(LexerTest, PpNumberExponentWithHexDigits) {
   auto lexer = Lex("1e-0x");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kNumericConstant, "1e-0x", 0, true, false, false});
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 5, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, PpNumberWithIdentifierSuffix) {
+TEST_F(LexerTest, PpNumberWithIdentifierSuffix) {
   auto lexer = Lex("42foo");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kNumericConstant, "42foo", 0, true, false, false});
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 5, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, PpNumbersWithExponentSigns) {
+TEST_F(LexerTest, PpNumbersWithExponentSigns) {
   auto lexer = Lex("0x1.fp+2 1.0e-3 .5e+1");
 
   constexpr ExpectedToken kExpected[] = {
@@ -324,7 +324,7 @@ TEST_F(BufferedLexerTest, PpNumbersWithExponentSigns) {
   }
 }
 
-TEST_F(BufferedLexerTest, PpNumberDotLineSpliceDigit) {
+TEST_F(LexerTest, PpNumberDotLineSpliceDigit) {
   const std::string input = MakeBytes({'.', '\\', '\n', '5'});
   auto lexer = Lex(input);
   ExpectToken(lexer.NextToken(),
@@ -332,7 +332,7 @@ TEST_F(BufferedLexerTest, PpNumberDotLineSpliceDigit) {
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 4, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, PpNumberExponentLineSpliceSign) {
+TEST_F(LexerTest, PpNumberExponentLineSpliceSign) {
   const std::string input = MakeBytes({'1', 'e', '\\', '\n', '+', '5'});
   auto lexer = Lex(input);
   ExpectToken(lexer.NextToken(),
@@ -340,7 +340,7 @@ TEST_F(BufferedLexerTest, PpNumberExponentLineSpliceSign) {
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 6, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, PpNumberExponentLineSpliceMinusSign) {
+TEST_F(LexerTest, PpNumberExponentLineSpliceMinusSign) {
   const std::string input = MakeBytes({'1', 'e', '\\', '\n', '-', '5'});
   auto lexer = Lex(input);
   ExpectToken(lexer.NextToken(),
@@ -348,7 +348,7 @@ TEST_F(BufferedLexerTest, PpNumberExponentLineSpliceMinusSign) {
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 6, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, PpNumberLineSpliceBetweenEachChar) {
+TEST_F(LexerTest, PpNumberLineSpliceBetweenEachChar) {
   const std::string input =
       MakeBytes({'4', '\\', '\n', '2', '\\', '\n', '.', '0'});
   auto lexer = Lex(input);
@@ -359,7 +359,7 @@ TEST_F(BufferedLexerTest, PpNumberLineSpliceBetweenEachChar) {
 
 //=== Identifier tests ===//
 
-TEST_F(BufferedLexerTest, Utf8IdentifierAsSingleToken) {
+TEST_F(LexerTest, Utf8IdentifierAsSingleToken) {
   auto lexer = Lex("变量 = 0");
 
   ExpectToken(lexer.NextToken(),
@@ -376,7 +376,7 @@ TEST_F(BufferedLexerTest, Utf8IdentifierAsSingleToken) {
               {TokenKind::kEOF, "", 10, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, UcnIdentifierDeclaration) {
+TEST_F(LexerTest, UcnIdentifierDeclaration) {
   auto lexer = Lex("int \\u53d8\\u91cf = 0;");
 
   ExpectToken(lexer.NextToken(),
@@ -399,7 +399,7 @@ TEST_F(BufferedLexerTest, UcnIdentifierDeclaration) {
               {TokenKind::kEOF, "", 21, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, PartialUcnAtTokenStart) {
+TEST_F(LexerTest, PartialUcnAtTokenStart) {
   auto lexer = Lex("\\uQQQQ");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kUnknown, "\\", 0, true, false, false});
@@ -408,14 +408,14 @@ TEST_F(BufferedLexerTest, PartialUcnAtTokenStart) {
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 6, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, UcnIdentifierStart) {
+TEST_F(LexerTest, UcnIdentifierStart) {
   auto lexer = Lex("\\u00e9");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kIdentifier, "\\u00e9", 0, true, false, false});
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 6, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, IdentifierContinueWithUcn) {
+TEST_F(LexerTest, IdentifierContinueWithUcn) {
   auto lexer = Lex("a\\u0030b");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kIdentifier, "a", 0, true, false, false});
@@ -426,7 +426,7 @@ TEST_F(BufferedLexerTest, IdentifierContinueWithUcn) {
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 8, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, UcnForBasicCharRejected) {
+TEST_F(LexerTest, UcnForBasicCharRejected) {
   // U+0041 is 'A', a character in the basic source character set.
   auto lexer = Lex("\\u0041");
   ExpectToken(lexer.NextToken(),
@@ -436,14 +436,14 @@ TEST_F(BufferedLexerTest, UcnForBasicCharRejected) {
 
 //=== Comment tests ===//
 
-TEST_F(BufferedLexerTest, LineCommentBackslashAtEndOfInput) {
+TEST_F(LexerTest, LineCommentBackslashAtEndOfInput) {
   auto lexer = Lex("// \\");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kComment, "// \\", 0, true, false, false});
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 4, true, true, false});
 }
 
-TEST_F(BufferedLexerTest, UnterminatedBlockComment) {
+TEST_F(LexerTest, UnterminatedBlockComment) {
   auto lexer = Lex("/* unterminated");
 
   constexpr ExpectedToken kExpected[] = {
@@ -456,14 +456,14 @@ TEST_F(BufferedLexerTest, UnterminatedBlockComment) {
   }
 }
 
-TEST_F(BufferedLexerTest, NestedBlockComment) {
+TEST_F(LexerTest, NestedBlockComment) {
   auto lexer = Lex("/* /* */");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kComment, "/* /* */", 0, true, false, false});
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 8, true, true, false});
 }
 
-TEST_F(BufferedLexerTest, BlockCommentStarSlashSeparatedByLineSplice) {
+TEST_F(LexerTest, BlockCommentStarSlashSeparatedByLineSplice) {
   // Input bytes:  /  *  SPACE  *  \  \n  /
   const std::string input = MakeBytes({'/', '*', ' ', '*', '\\', '\n', '/'});
   auto lexer = Lex(input);
@@ -482,28 +482,28 @@ TEST_F(BufferedLexerTest, BlockCommentStarSlashSeparatedByLineSplice) {
 
 //=== String and character literal tests ===//
 
-TEST_F(BufferedLexerTest, EmptyStringLiteral) {
+TEST_F(LexerTest, EmptyStringLiteral) {
   auto lexer = Lex("\"\"");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kStringLiteral, "\"\"", 0, true, false, false});
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 2, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, Utf8StringLiteral) {
+TEST_F(LexerTest, Utf8StringLiteral) {
   auto lexer = Lex("u8\"abc\"");
   ExpectToken(lexer.NextToken(), {TokenKind::kUtf8StringLiteral, "u8\"abc\"", 0,
                                   true, false, false});
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 7, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, StringLiteralBackslashAtEndOfInput) {
+TEST_F(LexerTest, StringLiteralBackslashAtEndOfInput) {
   auto lexer = Lex("\"foo\\");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kUnknown, "\"foo\\", 0, true, false, false});
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 5, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, StringLiteralInvalidUtf8) {
+TEST_F(LexerTest, StringLiteralInvalidUtf8) {
   const std::string input = MakeBytes({'"', static_cast<char>(0x80), '"'});
   auto lexer = Lex(input);
 
@@ -512,7 +512,7 @@ TEST_F(BufferedLexerTest, StringLiteralInvalidUtf8) {
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 3, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, TruncatedFourByteUtf8ProducesBytewiseUnknownTokens) {
+TEST_F(LexerTest, TruncatedFourByteUtf8ProducesBytewiseUnknownTokens) {
   const std::string input =
       MakeBytes({static_cast<char>(0xF0), static_cast<char>(0x90),
                  static_cast<char>(0x8D)});
@@ -527,7 +527,7 @@ TEST_F(BufferedLexerTest, TruncatedFourByteUtf8ProducesBytewiseUnknownTokens) {
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 3, false, false, false});
 }
 
-TEST_F(BufferedLexerTest,
+TEST_F(LexerTest,
        OverlongTwoByteUtf8AcrossLineSpliceProducesBytewiseUnknownTokens) {
   const std::string input =
       MakeBytes({static_cast<char>(0xC0), '\\', '\n', static_cast<char>(0x80)});
@@ -540,35 +540,35 @@ TEST_F(BufferedLexerTest,
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 4, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, EmptyCharLiteral) {
+TEST_F(LexerTest, EmptyCharLiteral) {
   auto lexer = Lex("''");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kCharConstant, "''", 0, true, false, false});
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 2, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, EmptyWideCharLiteral) {
+TEST_F(LexerTest, EmptyWideCharLiteral) {
   auto lexer = Lex("L''");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kWideCharConstant, "L''", 0, true, false, false});
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 3, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, EmptyUtf16CharLiteral) {
+TEST_F(LexerTest, EmptyUtf16CharLiteral) {
   auto lexer = Lex("u''");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kUtf16CharConstant, "u''", 0, true, false, false});
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 3, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, EmptyUtf32CharLiteral) {
+TEST_F(LexerTest, EmptyUtf32CharLiteral) {
   auto lexer = Lex("U''");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kUtf32CharConstant, "U''", 0, true, false, false});
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 3, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, U8CharLiteralIsIdentifierAndCharConstant) {
+TEST_F(LexerTest, U8CharLiteralIsIdentifierAndCharConstant) {
   auto lexer = Lex("u8'x'");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kIdentifier, "u8", 0, true, false, false});
@@ -577,28 +577,28 @@ TEST_F(BufferedLexerTest, U8CharLiteralIsIdentifierAndCharConstant) {
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 5, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, WideCharLiteralWithContent) {
+TEST_F(LexerTest, WideCharLiteralWithContent) {
   auto lexer = Lex("L'x'");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kWideCharConstant, "L'x'", 0, true, false, false});
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 4, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, UnterminatedCharLiteral) {
+TEST_F(LexerTest, UnterminatedCharLiteral) {
   auto lexer = Lex("'a");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kUnknown, "'a", 0, true, false, false});
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 2, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, UnterminatedStringLiteral) {
+TEST_F(LexerTest, UnterminatedStringLiteral) {
   auto lexer = Lex("\"hello");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kUnknown, "\"hello", 0, true, false, false});
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 6, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, NewlineInsideStringLiteral) {
+TEST_F(LexerTest, NewlineInsideStringLiteral) {
   auto lexer = Lex("\"a\nb\"");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kUnknown, "\"a", 0, true, false, false});
@@ -611,7 +611,7 @@ TEST_F(BufferedLexerTest, NewlineInsideStringLiteral) {
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 5, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, NewlineInsideCharLiteral) {
+TEST_F(LexerTest, NewlineInsideCharLiteral) {
   auto lexer = Lex("'a\nb'");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kUnknown, "'a", 0, true, false, false});
@@ -626,7 +626,7 @@ TEST_F(BufferedLexerTest, NewlineInsideCharLiteral) {
 
 //=== Punctuator tests ===//
 
-TEST_F(BufferedLexerTest, LongestPunctuatorMatchWithUnknownFallback) {
+TEST_F(LexerTest, LongestPunctuatorMatchWithUnknownFallback) {
   auto lexer = Lex(">>=>>...##@");
 
   constexpr ExpectedToken kExpected[] = {
@@ -643,14 +643,14 @@ TEST_F(BufferedLexerTest, LongestPunctuatorMatchWithUnknownFallback) {
   }
 }
 
-TEST_F(BufferedLexerTest, SlashEqualToken) {
+TEST_F(LexerTest, SlashEqualToken) {
   auto lexer = Lex("/=");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kSlashEqual, "/=", 0, true, false, false});
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 2, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, IdentifierStartingWithEncodingPrefix) {
+TEST_F(LexerTest, IdentifierStartingWithEncodingPrefix) {
   auto lexer = Lex("uint union Local");
   ExpectToken(lexer.NextToken(),
               {TokenKind::kIdentifier, "uint", 0, true, false, false});
@@ -668,7 +668,7 @@ TEST_F(BufferedLexerTest, IdentifierStartingWithEncodingPrefix) {
 
 //=== Whitespace and newline tests ===//
 
-TEST_F(BufferedLexerTest, CarriageReturnAsNewline) {
+TEST_F(LexerTest, CarriageReturnAsNewline) {
   auto lexer = Lex("a\rb\r\nc");
 
   ExpectToken(lexer.NextToken(),
@@ -684,7 +684,7 @@ TEST_F(BufferedLexerTest, CarriageReturnAsNewline) {
   ExpectToken(lexer.NextToken(), {TokenKind::kEOF, "", 6, false, false, false});
 }
 
-TEST_F(BufferedLexerTest, LeadingSpaceAcrossCommentsAndNewlines) {
+TEST_F(LexerTest, LeadingSpaceAcrossCommentsAndNewlines) {
   auto lexer = Lex(" \t/*gap*/name\n// tail\nnext");
 
   constexpr ExpectedToken kExpected[] = {
@@ -705,7 +705,7 @@ TEST_F(BufferedLexerTest, LeadingSpaceAcrossCommentsAndNewlines) {
 
 //=== Mixed token stream tests ===//
 
-TEST_F(BufferedLexerTest, MixedTokenStream) {
+TEST_F(LexerTest, MixedTokenStream) {
   auto lexer = Lex("foo /*x*/bar\n baz+=1.0e-3");
 
   constexpr ExpectedToken kExpected[] = {
@@ -726,7 +726,7 @@ TEST_F(BufferedLexerTest, MixedTokenStream) {
   }
 }
 
-TEST_F(BufferedLexerTest, LineSplicedTokensMarkedForCleaning) {
+TEST_F(LexerTest, LineSplicedTokensMarkedForCleaning) {
   const std::string input =
       MakeBytes({'a', 'b', '\\', '\n', 'c', 'd', ' ', '"', 'x', '\\', '\n',
                  'y', '"', ' ', '1', '\\', '\n', '2'});
@@ -752,7 +752,7 @@ TEST_F(BufferedLexerTest, LineSplicedTokensMarkedForCleaning) {
 
 //=== Edge case tests ===//
 
-TEST_F(BufferedLexerTest, NullBytesBetweenTokens) {
+TEST_F(LexerTest, NullBytesBetweenTokens) {
   const std::string input =
       MakeBytes({'i', 'n', 't', '\0', 'x', '\0', '=', '\0', '1'});
   auto lexer = Lex(input);
@@ -771,7 +771,7 @@ TEST_F(BufferedLexerTest, NullBytesBetweenTokens) {
 // Null bytes should set LeadingSpace (matching Clang behavior where null
 // bytes are treated as whitespace). Currently our lexer skips null bytes
 // without updating has_leading_space_, so this test documents the gap.
-TEST_F(BufferedLexerTest, NullBytesSetLeadingSpace) {
+TEST_F(LexerTest, NullBytesSetLeadingSpace) {
   // Leading null byte before an identifier: Clang sets LeadingSpace.
   {
     auto lexer = Lex(MakeBytes({'\0', 'i', 'n', 't'}));

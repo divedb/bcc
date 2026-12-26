@@ -62,11 +62,11 @@ void BindIdentifier(IdentifierInfo& info);
 
 | 标志 | 置位者 | 语义（对应 Clang `TokenFlags`） |
 | --- | --- | --- |
-| `kStartOfLine` | `BufferedLexer` | 行首或仅前导空白（`StartOfLine`） |
-| `kLeadingSpace` | `BufferedLexer`/展开器 | 之前存在空白（`LeadingSpace`） |
+| `kStartOfLine` | `Lexer` | 行首或仅前导空白（`StartOfLine`） |
+| `kLeadingSpace` | `Lexer`/展开器 | 之前存在空白（`LeadingSpace`） |
 | `kDisableExpand` | `Preprocessor` | 该标识符不再参与宏展开（`DisableExpand`） |
-| `kNeedsCleaning` | `BufferedLexer` | 拼写含续行 `\\\n`（`NeedsCleaning`） |
-| `kHasUCN` | `BufferedLexer` | 拼写含 `\uXXXX`/`\UXXXXXXXX`（`HasUCN`） |
+| `kNeedsCleaning` | `Lexer` | 拼写含续行 `\\\n`（`NeedsCleaning`） |
+| `kHasUCN` | `Lexer` | 拼写含 `\uXXXX`/`\UXXXXXXXX`（`HasUCN`） |
 | `kIsReinjected` | `TokenLexer::PasteTokens` | `##` 拼接后重新词法分析的产物（`IsReinjected`） |
 | `kStringifiedInMacro` | `TokenLexer::StringifyArgument` | `#` 字符串化产物（`StringifiedInMacro`） |
 | `kIgnoredComma` | `ReadFunctionLikeMacroArgs` | 实参括号内/并入 `__VA_ARGS__` 的逗号，非实参分隔符（`IgnoredComma`） |
@@ -178,7 +178,7 @@ EMPTY int x;
 - `KEYWORD(id, spelling)` — C 关键字，连续置于枚举最前（`kFirstKeyword`..
   `kLastKeyword`，驱动 `IsKeywordKind` 与 `IdentifierTable` 关键字播种）。
 - `PUNCTUATOR(id, spelling, name)` — 标点，按最长匹配序排列（任一拼写排在
-  其所有真前缀拼写之前），同一份表生成 `BufferedLexer` 的匹配表。
+  其所有真前缀拼写之前），同一份表生成 `Lexer` 的匹配表。
 - `TOK(id, name)` — 其余种类（标识符、字面量、空白注释、pp 专用）。
 
 生成物：`enum class TokenKind`、`kTokenKindNames`（`TokenKindName`，显示名如

@@ -897,7 +897,7 @@ std::optional<Token> TokenLexer::PasteTokens(const Token& lhs,
 
   // Re-lex the concatenation; it must form exactly one token.
   SourceManager& sm = pp_.GetSourceManager();
-  BufferedLexer lexer(sm, sm.GetFileID(loc));
+  Lexer lexer(sm, sm.GetFileID(loc));
   Token first = lexer.NextToken();
   Token second = lexer.NextToken();
 

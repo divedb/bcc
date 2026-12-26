@@ -12,22 +12,37 @@ namespace bcc {
 class DiagnosticsEngine;
 class SourceManager;
 
-class BufferedLexer {
+/// \brief Lexes raw preprocessing tokens from a single source buffer.
+///
+/// Lexer is the bottom layer of the token pipeline: it scans the
+/// buffer owned by the SourceManager and produces every token in source
+/// order, including trivia (whitespace, comments, newlines) that consumers
+/// further up the stack — PPLexer, tools, tests — filter or keep as needed.
+///
+/// It knows nothing about the preprocessor: identifiers are produced
+/// unresolved (PtrTag::kLexeme) and keyword promotion is left to
+/// Preprocessor::ResolveIdentifier. This keeps the lexer reusable for
+/// re-lexing pasted macro text, standalone dumping (bcc-lex), and tests.
+///
+/// Look-ahead follows a copy/commit discipline: every Lex* scanner works on
+/// a copied Cursor and the new position is committed to cursor_ only by
+/// FinalizeToken, so backtracking is just "don't call FinalizeToken".
+class Lexer {
  public:
-  /// \brief Constructs a BufferedLexer for the given file.
+  /// \brief Constructs a Lexer for the given file.
   ///
   /// \param sm    The source manager that owns the file being lexed.
   /// \param fid   The FileID of the file to lex.
   /// \param diag  Optional diagnostics engine. When non-null, the lexer emits
   ///              structured diagnostics for malformed input instead of
   ///              silently returning kUnknown tokens.
-  explicit BufferedLexer(SourceManager& sm, FileID fid,
+  explicit Lexer(SourceManager& sm, FileID fid,
                          DiagnosticsEngine* diag = nullptr);
 
-  BufferedLexer(const BufferedLexer&) = delete;
-  BufferedLexer& operator=(const BufferedLexer&) = delete;
-  BufferedLexer(BufferedLexer&&) = delete;
-  BufferedLexer& operator=(BufferedLexer&&) = delete;
+  Lexer(const Lexer&) = delete;
+  Lexer& operator=(const Lexer&) = delete;
+  Lexer(Lexer&&) = delete;
+  Lexer& operator=(Lexer&&) = delete;
 
   /// \brief Returns the next preprocessing token from the input stream.
   ///
@@ -49,49 +64,75 @@ class BufferedLexer {
  private:
   friend class PPLexer;
 
-  /// Returns the next token, recognizing an opening '<' or '"' as the start of
-  /// a header name. This contextual entry point is restricted to PPLexer.
+  /// \brief Returns the next token, recognizing an opening '<' or '"' as the
+  ///        start of a header name. This contextual entry point is restricted
+  ///        to PPLexer.
   Token LexHeaderName();
+
   Token Lex(bool recognize_header_name);
 
+  /// \brief Stages the flags for the token about to be scanned from
+  ///        spacing state and one-shot injections.
   void InitializeTokenFlags() noexcept;
+
+  /// \brief Folds the produced token back into spacing state for the next one.
   void UpdateLexerState(TokenKind kind) noexcept;
 
-  Token LexToken(bool recognize_header_name) noexcept;
-  Token LexHeaderNameBody(Cursor cursor, char close) noexcept;
-  Token LexNumericConstant(Cursor cursor) noexcept;
-  Token LexPPNumberOrPeriod(Cursor cursor, uint32_t lead) noexcept;
-  Token LexPunctuator(Cursor cursor, uint32_t lead) noexcept;
-  Token LexIdentifier(Cursor cursor, bool has_ucn = false) noexcept;
-  Token LexDelimitedLiteral(Cursor cursor, TokenKind kind,
-                            char delimiter) noexcept;
-  Token LexDelimitedLiteralOrIdentifier(Cursor cursor, uint32_t lead) noexcept;
-  Token LexMultiLineComment(Cursor cursor) noexcept;
-  Token LexSingleLineComment(Cursor cursor) noexcept;
-  Token LexCommentOrSlash(Cursor cursor) noexcept;
-  Token LexNewLine(Cursor cursor, uint32_t lead) noexcept;
-  Token LexWhiteSpace(Cursor cursor) noexcept;
+  /// \brief Dispatches on the first character and delegates to the scanners
+  ///        below. The scanners are deliberately not noexcept: they may
+  ///        report diagnostics, which is not a noexcept operation.
+  /// @{
+  Token LexToken(bool recognize_header_name);
+  Token LexHeaderNameBody(Cursor cursor, char close);
+  Token LexNumericConstant(Cursor cursor);
+  Token LexPPNumberOrPeriod(Cursor cursor, uint32_t lead);
+  Token LexPunctuator(Cursor cursor, uint32_t lead);
+  Token LexIdentifier(Cursor cursor, bool has_ucn = false);
+  Token LexDelimitedLiteral(Cursor cursor, TokenKind kind, char delimiter);
+  Token LexDelimitedLiteralOrIdentifier(Cursor cursor, uint32_t lead);
+  Token LexMultiLineComment(Cursor cursor);
+  Token LexSingleLineComment(Cursor cursor);
+  Token LexCommentOrSlash(Cursor cursor);
+  Token LexNewLine(Cursor cursor, uint32_t lead);
+  Token LexWhiteSpace(Cursor cursor);
+  /// @}
+
   Token EOFToken() noexcept;
+
+  /// \brief The single commit point for scanner look-ahead.
+  ///
+  /// Assigns \p cursor to cursor_, computes the token's location and length
+  /// from the consumed byte range, folds kNeedsCleaning into the staged flags
+  /// when the range contains line splices, and returns the finished Token.
+  ///
+  /// \param kind   The token kind to produce.
+  /// \param cursor The scanner's look-ahead position; becomes the new cursor_.
   Token FinalizeToken(TokenKind kind, Cursor cursor) noexcept;
 
   //===------------------------------------------------------------------===//
   // Version-control conflict marker recovery.
   //===------------------------------------------------------------------===//
 
-  // A byte range to skip over (the non-"ours" sections of a conflict block).
+  /// \brief A byte range to skip over (the non-"ours" sections of a conflict
+  ///        block).
   struct ConflictSkip {
     const char* start;
     const char* end;
   };
 
-  // If the cursor sits at the start of a pending conflict-skip range, advance
-  // past it. Returns true if the cursor moved.
+  /// \brief Advances the cursor past a pending conflict-skip range.
+  ///
+  /// \return True if the cursor sat at the start of a skip range and moved.
   bool ApplyConflictSkips() noexcept;
 
-  // Detects a `<<<<<<<` / `>>>> ` conflict marker at the start of the current
-  // line, records the skip ranges for the non-"ours" sections, and advances
-  // the cursor past the start marker line. Returns true if handled.
-  bool TryConflictMarker() noexcept;
+  /// \brief Detects a `<<<<<<<` / `>>>> ` conflict marker at the start of the
+  ///        current line.
+  ///
+  /// Records the skip ranges for the non-"ours" sections and advances the
+  /// cursor past the start marker line.
+  ///
+  /// \return True if a marker was handled.
+  bool TryConflictMarker();
 
   std::vector<ConflictSkip> conflict_skips_;
 
@@ -104,10 +145,14 @@ class BufferedLexer {
   FileID fid_;
   DiagnosticsEngine* diag_;
   Cursor cursor_;
+
+  /// Flags staged for the token currently being scanned.
   TokenFlag current_token_flags_;
   bool is_at_start_of_line_;
   bool has_leading_space_;
-  /// Set by SetLeadingEmptyMacroForNext(); folded into the next token's flags.
+
+  /// \brief Set by SetLeadingEmptyMacroForNext(); folded into the next
+  ///        token's flags.
   bool leading_empty_macro_next_ = false;
 };
 
