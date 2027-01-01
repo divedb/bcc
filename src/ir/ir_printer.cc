@@ -40,6 +40,14 @@ std::string EscapeStringBytes(const std::string& bytes) {
   return out;
 }
 
+// LLVM requires UTF-8 names to be quoted, including at every use site.
+std::string PrintName(const std::string& name) {
+  for (unsigned char c : name) {
+    if (c >= 0x80) return "\"" + EscapeStringBytes(name) + "\"";
+  }
+  return name;
+}
+
 std::string FormatFPBits(const ConstantFP& fp) {
   char buf[32];
   if (fp.GetType()->IsX86FP80()) {
@@ -127,7 +135,7 @@ void IRPrinter::PrintStructTypes(const Module& module) {
   // references in type definitions anyway).
   bool printed = false;
   for (const auto& st : module.GetContext().GetStructTypes()) {
-    os_ << "%" << st->GetName() << " = type ";
+    os_ << "%" << PrintName(st->GetName()) << " = type ";
     if (st->IsOpaque()) {
       os_ << "opaque\n";
       printed = true;
@@ -151,7 +159,7 @@ void IRPrinter::PrintStructTypes(const Module& module) {
 }
 
 void IRPrinter::PrintGlobal(const GlobalVariable& gv) {
-  os_ << "@" << gv.GetName() << " = ";
+  os_ << "@" << PrintName(gv.GetName()) << " = ";
   if (gv.IsDeclaration()) {
     os_ << "external ";
   } else {
@@ -171,7 +179,7 @@ void IRPrinter::PrintFunctionDefinition(const Function& f) {
 
   os_ << "define " << LinkageKeyword(f.GetLinkage())
       << RetAttrStr(f.GetFunctionType()->GetReturnAttrs())
-      << TypeStr(f.GetReturnType()) << " @" << f.GetName() << "(";
+      << TypeStr(f.GetReturnType()) << " @" << PrintName(f.GetName()) << "(";
   for (unsigned i = 0; i < f.GetNumArgs(); ++i) {
     if (i) os_ << ", ";
     const Argument* arg = f.GetArg(i);
@@ -199,7 +207,7 @@ void IRPrinter::PrintFunctionDefinition(const Function& f) {
 void IRPrinter::PrintFunctionDeclaration(const Function& f) {
   const FunctionType* ft = f.GetFunctionType();
   os_ << "declare " << RetAttrStr(ft->GetReturnAttrs())
-      << TypeStr(ft->GetReturnType()) << " @" << f.GetName() << "(";
+      << TypeStr(ft->GetReturnType()) << " @" << PrintName(f.GetName()) << "(";
   for (unsigned i = 0; i < ft->GetNumParams(); ++i) {
     const auto& p = ft->GetParamInfos()[i];
     if (i) os_ << ", ";
@@ -404,7 +412,7 @@ std::string IRPrinter::TypeStr(const Type* t) {
     }
     case TypeKind::kStruct: {
       const auto* st = t->As<StructType>();
-      if (!st->GetName().empty()) return "%" + st->GetName();
+      if (!st->GetName().empty()) return "%" + PrintName(st->GetName());
       std::string fields = "{ ";
       for (auto* field : st->GetFields()) {
         if (fields.size() > 2) fields += ", ";
@@ -486,7 +494,7 @@ std::string IRPrinter::ConstantStr(const Constant* c) {
     }
     case ValueKind::kGlobalVariable:
     case ValueKind::kFunction:
-      return "@" + c->GetName();
+      return "@" + PrintName(c->GetName());
     default:
       assert(false && "not a printable constant");
       return "";
@@ -517,6 +525,7 @@ std::string IRPrinter::AssignName(const Value* v) {
     // Unnamed values and blocks share one numbering, like LLVM.
     name = std::to_string(next_slot_++);
   }
+  name = PrintName(name);
   names_[v] = name;
   return name;
 }

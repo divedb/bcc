@@ -2,13 +2,14 @@
 
 #include <array>
 #include <cassert>
-#include <cstring>
+#include <cctype>
 
 #include "bcc/basic/diagnostic.hh"
 #include "bcc/basic/diagnostic_ids.hh"
 #include "bcc/basic/source_manager.hh"
 #include "bcc/common/string_util.hh"
 #include "bcc/lex/identifier_util.hh"
+#include "bcc/lex/ucn.hh"
 
 namespace bcc {
 
@@ -26,43 +27,57 @@ constexpr bool IsExponentIntroducer(uint32_t ch) noexcept {
   return ch == 'e' || ch == 'E' || ch == 'p' || ch == 'P';
 }
 
-struct PunctuatorSpelling {
+struct TokenSpelling {
   std::string_view spelling;
   TokenKind kind;
 };
 
-// Generated from token_kinds.def in maximal-munch order: the first table
-// entry whose whole spelling matches is the token to produce.
-constexpr PunctuatorSpelling kPunctuators[] = {
+// First match wins. Keep alternative spellings ahead of their prefixes.
+constexpr TokenSpelling kPunctuators[] = {
+    // C17 6.4.6 digraphs share token kinds but retain their source spelling.
+    {"%:%:", TokenKind::kHashHash},
+    {"%:", TokenKind::kHash},
+    {"<:", TokenKind::kLSquare},
+    {":>", TokenKind::kRSquare},
+    {"<%", TokenKind::kLBrace},
+    {"%>", TokenKind::kRBrace},
+
 #define PUNCTUATOR(id, spelling, name) {spelling, TokenKind::id},
 #include "bcc/lex/token_kinds.def"
 };
 
-// First-byte set derived from the same table, so the dispatch predicate and
-// the match loop below share a single source of truth.
-constexpr auto kPunctuatorLeadBytes = [] {
-  std::array<bool, 256> leads{};
+// Group spellings by first byte, preserving maximal-munch order within
+// each group. offsets[b] and offsets[b + 1] bound the group for byte b.
+struct PunctuatorTable {
+  std::array<size_t, 257> offsets{};
+  std::array<TokenSpelling, std::size(kPunctuators)> entries{};
 
-  for (const PunctuatorSpelling& p : kPunctuators) {
-    leads[static_cast<unsigned char>(p.spelling[0])] = true;
+  constexpr PunctuatorTable() {
+    for (const auto& p : kPunctuators)
+      ++offsets[static_cast<unsigned char>(p.spelling.front()) + 1];
+    for (size_t i = 1; i < offsets.size(); ++i) offsets[i] += offsets[i - 1];
+
+    auto next = offsets;
+    for (const auto& p : kPunctuators)
+      entries[next[static_cast<unsigned char>(p.spelling.front())]++] = p;
   }
-
-  return leads;
-}();
-
-constexpr bool IsPunctuatorStart(uint32_t ch) noexcept {
-  return ch < 256 && kPunctuatorLeadBytes[ch];
-}
-
-struct LiteralPrefix {
-  std::string_view spelling;  // full introducer, including the delimiter
-  TokenKind kind;
 };
+
+constexpr PunctuatorTable kPunctuatorTable;
+
+bool TryConsume(Cursor& cursor, std::string_view spelling) noexcept {
+  Cursor candidate = cursor;
+  for (unsigned char expected : spelling) {
+    if (candidate.Next().codepoint != expected) return false;
+  }
+  cursor = candidate;
+  return true;
+}
 
 // Literal introducers, checked exhaustively: every character of a table entry
 // must match for it to apply. u8' is deliberately absent — it is not a valid
 // prefix, so u8 is lexed as an identifier.
-constexpr LiteralPrefix kLiteralPrefixes[] = {
+constexpr TokenSpelling kLiteralPrefixes[] = {
     {"u8\"", TokenKind::kUtf8StringLiteral},
     {"u'", TokenKind::kUtf16CharConstant},
     {"u\"", TokenKind::kUtf16StringLiteral},
@@ -74,78 +89,56 @@ constexpr LiteralPrefix kLiteralPrefixes[] = {
     {"\"", TokenKind::kStringLiteral},
 };
 
-// C disallows UCNs naming basic source characters below 0x00A0, except '$',
-// '@', and '`', and also forbids surrogate code points outright.
+// Keep ASCII punctuation escapes distinct from literal GNU '$' in identifiers.
 constexpr bool IsForbiddenUCNCodepoint(uint32_t cp) noexcept {
-  if (cp >= 0xD800 && cp <= 0xDFFF) return true;  // surrogate range
-
-  return cp < 0x00A0 && cp != 0x0024 && cp != 0x0040 && cp != 0x0060;
+  return cp < 0xA0 || (cp >= 0xD800 && cp <= 0xDFFF);
 }
 
-// Precondition: '\' has already been consumed.
-// UCNs have the form \uXXXX or \UXXXXXXXX where X is a hexadecimal digit.
-DecodedChar DecodeUCN(Cursor& cursor) noexcept {
-  Cursor saved = cursor;
-  DecodedChar ch = cursor.Next();
-
-  if (!ch.IsValid() || (ch.codepoint != 'u' && ch.codepoint != 'U')) {
-    cursor = saved;
-
-    return {DecodedChar::kInvalid};
-  }
-
-  int num_digits = (ch.codepoint == 'u') ? 4 : 8;
-  uint32_t codepoint = 0;
-
-  for (int i = 0; i < num_digits; ++i) {
-    ch = cursor.Next();
-
-    if (!ch.IsValid() || !IsHexDigit(ch.codepoint)) {
-      cursor = saved;
-
-      return {DecodedChar::kInvalid};
-    }
-
-    codepoint = (codepoint << 4) + HexDigitValue(ch.codepoint);
-  }
-
-  return {codepoint};
+bool StartsNamedEscape(Cursor scan) noexcept {
+  return scan.Next().codepoint == 'N' && scan.Next().codepoint == '{';
 }
 
 }  // namespace
 
-Lexer::Lexer(SourceManager& sm, FileID fid,
-                             DiagnosticsEngine* diag)
-    : sm_(sm),
-      fid_(fid),
-      diag_(diag),
-      cursor_(sm.GetBufferData(fid)) {}
+Lexer::Lexer(SourceManager& sm, FileID fid, DiagnosticsEngine* diag)
+    : sm_(sm), fid_(fid), diag_(diag), cursor_(sm.GetBufferData(fid)) {}
 
 Token Lexer::NextToken() { return Lex(false); }
 
 Token Lexer::LexHeaderName() { return Lex(true); }
 
 Token Lexer::Lex(bool recognize_header_name) {
-  while (!cursor_.AtEnd() && *cursor_.Current() == '\0') {
-    // Clang ignores raw NUL bytes in the source, but they still behave like
-    // separating whitespace for the following token's LeadingSpace state.
-    token_flags_ |= TokenFlag::kLeadingSpace;
-    cursor_.Advance();
+  while (true) {
+    if (!conflict_skips_.empty() && ApplyConflictSkips()) continue;
+    if ((token_flags_ & TokenFlag::kStartOfLine) != TokenFlag::kNone &&
+        TryConflictMarker()) {
+      continue;
+    }
+
+    Cursor lookahead = cursor_;
+    DecodedChar ch = lookahead.Next();
+    // A NUL separates tokens even when preceded by a line splice.
+    if (ch.codepoint == 0) {
+      token_flags_ |= TokenFlag::kLeadingSpace;
+      cursor_ = lookahead;
+      continue;
+    }
+
+    Token token;
+    if (ch.codepoint == '\\') {
+      auto ucn = DecodeUCN(lookahead);
+      if (ucn && *ucn > 0x10FFFF) {
+        if (diag_) diag_->Report(CurrentTokenLoc(), diag::err_ucn_invalid);
+        cursor_ = lookahead;
+        continue;
+      }
+      token = LexBackslash(lookahead, ucn);
+    } else {
+      token = LexToken(lookahead, ch, recognize_header_name);
+    }
+    UpdateLexerState(token.GetKind());
+    return token;
   }
-
-  // Skip over any conflict-marker sections we have reached.
-  // A conflict start marker may immediately follow another skip.
-  while (ApplyConflictSkips());
-
-  if ((token_flags_ & TokenFlag::kStartOfLine) != TokenFlag::kNone &&
-      TryConflictMarker()) {
-    while (ApplyConflictSkips());
-  }
-
-  Token token = LexToken(recognize_header_name);
-  UpdateLexerState(token.GetKind());
-
-  return token;
 }
 
 void Lexer::UpdateLexerState(TokenKind kind) noexcept {
@@ -223,11 +216,8 @@ Token Lexer::LexNumericConstant(Cursor cursor) {
     }
 
     if (cp == '\\') {
-      // A \uXXXX / \UXXXXXXXX UCN is part of the pp-number spelling (clang
-      // keeps it literal even when it forms an invalid suffix). DecodeUCN
-      // restores candidate on failure, leaving the pp-number before the
-      // backslash.
-      if (DecodeUCN(candidate).IsValid()) {
+      // A UCN remains part of the pp-number even in an invalid suffix.
+      if (DecodeUCN(candidate)) {
         cursor = candidate;
         continue;
       }
@@ -246,8 +236,7 @@ Token Lexer::LexNumericConstant(Cursor cursor) {
   return FinalizeToken(TokenKind::kNumericConstant, cursor);
 }
 
-Token Lexer::LexPPNumberOrPeriod(Cursor cursor,
-                                         uint32_t lead) {
+Token Lexer::LexPPNumberOrPeriod(Cursor cursor, uint32_t lead) {
   if (IsDigit(lead)) return LexNumericConstant(cursor);
 
   assert(lead == '.' &&
@@ -265,22 +254,15 @@ Token Lexer::LexPPNumberOrPeriod(Cursor cursor,
 }
 
 Token Lexer::LexPunctuator(Cursor cursor, uint32_t lead) {
-  for (auto& punc : kPunctuators) {
-    if (lead != static_cast<unsigned char>(punc.spelling[0])) continue;
+  assert(lead < 256);
+  const auto& offsets = kPunctuatorTable.offsets;
 
-    Cursor candidate = cursor;
-    bool matches = true;
+  for (size_t i = offsets[lead]; i < offsets[lead + 1]; ++i) {
+    const auto& punc = kPunctuatorTable.entries[i];
 
-    for (size_t i = 1; i < punc.spelling.size(); i++) {
-      DecodedChar ch = candidate.Next();
-
-      if (!ch.IsValid() || ch.codepoint != punc.spelling[i]) {
-        matches = false;
-        break;
-      }
+    if (TryConsume(cursor, punc.spelling.substr(1))) {
+      return FinalizeToken(punc.kind, cursor);
     }
-
-    if (matches) return FinalizeToken(punc.kind, candidate);
   }
 
   return FinalizeToken(TokenKind::kUnknown, cursor);
@@ -298,7 +280,7 @@ Token Lexer::LexPunctuator(Cursor cursor, uint32_t lead) {
 //
 // Precondition: The first character of the identifier has already been
 //               consumed. `has_ucn` records whether that first character
-//               came from a \uXXXX or \UXXXXXXXX escape.
+//               came from a universal character name.
 Token Lexer::LexIdentifier(Cursor cursor, bool has_ucn) {
   while (true) {
     Cursor candidate = cursor;
@@ -307,14 +289,22 @@ Token Lexer::LexIdentifier(Cursor cursor, bool has_ucn) {
     if (!ch.IsValid()) break;
 
     if (ch.codepoint == '\\') {
-      ch = DecodeUCN(candidate);
+      auto ucn = DecodeUCN(candidate);
 
-      if (!ch.IsValid() || IsForbiddenUCNCodepoint(ch.codepoint)) break;
+      if (!ucn || *ucn > 0x10FFFF || IsForbiddenUCNCodepoint(*ucn)) break;
+
+      // Diagnose a disallowed non-ASCII continuation without splitting the
+      // identifier. This preserves its spelling during error recovery.
+      if (!IsIdentifierContinue(*ucn) && diag_) {
+        auto offset = static_cast<uint32_t>(cursor.Current() - cursor.Begin());
+        diag_->Report(sm_.GetLocForOffset(fid_, offset),
+                      diag::err_invalid_ucn_continuation);
+      }
 
       has_ucn = true;
+    } else if (!IsIdentifierContinue(ch.codepoint)) {
+      break;
     }
-
-    if (!IsIdentifierContinue(ch.codepoint)) break;
 
     cursor = candidate;
   }
@@ -331,7 +321,7 @@ Token Lexer::LexIdentifier(Cursor cursor, bool has_ucn) {
 // an escape that skips one character. Returns the token with `kind` on success.
 // Returns kUnknown for unterminated literals (unescaped newline or EOF).
 Token Lexer::LexDelimitedLiteral(Cursor cursor, TokenKind kind,
-                                         char delimiter) {
+                                 char delimiter) {
   while (true) {
     Cursor candidate = cursor;
     DecodedChar ch = candidate.Next();
@@ -368,26 +358,12 @@ Token Lexer::LexDelimitedLiteral(Cursor cursor, TokenKind kind,
   return FinalizeToken(TokenKind::kUnknown, cursor);
 }
 
-Token Lexer::LexDelimitedLiteralOrIdentifier(Cursor cursor,
-                                                     uint32_t lead) {
-  for (const LiteralPrefix& entry : kLiteralPrefixes) {
+Token Lexer::LexDelimitedLiteralOrIdentifier(Cursor cursor, uint32_t lead) {
+  for (const TokenSpelling& entry : kLiteralPrefixes) {
     if (lead != static_cast<unsigned char>(entry.spelling[0])) continue;
 
-    Cursor candidate = cursor;
-    bool matches = true;
-
-    for (std::size_t i = 1; i < entry.spelling.size(); ++i) {
-      DecodedChar ch = candidate.Next();
-
-      if (!ch.IsValid() ||
-          ch.codepoint != static_cast<unsigned char>(entry.spelling[i])) {
-        matches = false;
-        break;
-      }
-    }
-
-    if (matches) {
-      return LexDelimitedLiteral(candidate, entry.kind, entry.spelling.back());
+    if (TryConsume(cursor, entry.spelling.substr(1))) {
+      return LexDelimitedLiteral(cursor, entry.kind, entry.spelling.back());
     }
   }
 
@@ -411,12 +387,12 @@ Token Lexer::LexMultiLineComment(Cursor cursor) {
     seen_asterisk = (cp == '*');
   }
 
-  // Unterminated comment.
+  // Keep the unterminated text as trivia after reporting the error.
   if (diag_) {
     diag_->Report(CurrentTokenLoc(), diag::err_unterminated_block_comment);
   }
 
-  return FinalizeToken(TokenKind::kUnknown, cursor);
+  return FinalizeToken(TokenKind::kComment, cursor);
 }
 
 Token Lexer::LexSingleLineComment(Cursor cursor) {
@@ -503,31 +479,20 @@ Token Lexer::FinalizeToken(TokenKind kind, Cursor cursor) noexcept {
   uint32_t length = static_cast<uint32_t>(end - start);
   uint32_t local_offset = static_cast<uint32_t>(start - cursor_.Begin());
   SourceLocation loc = sm_.GetLocForOffset(fid_, local_offset);
-  cursor_ = cursor;  // commit here
-
-  if (ContainsLineSplice(start, end)) [[unlikely]] {
+  if (length > 1 && ContainsLineSplice(start, end)) [[unlikely]] {
     token_flags_ |= TokenFlag::kNeedsCleaning;
   }
 
+  cursor_ = cursor;
   return Token{loc, kind, start, length, token_flags_};
 }
 
-// precondition: cursor is positioned after the leading '\'.
-//
-// A backslash begins a \uXXXX / \UXXXXXXXX universal character name that may
-// start an identifier. DecodeUCN restores `cursor` on failure, so on that
-// path it still marks the end of a lone backslash.
-Token Lexer::LexBackslash(Cursor cursor, bool recognize_header_name) {
-  DecodedChar ucn = DecodeUCN(cursor);
-
-  if (!ucn.IsValid()) {
-    // Not a valid UCN.  Treat it as an identifier (including the '\') when
-    // the next character can start an identifier -- this accommodates GAS
-    // macro parameters such as \name inside .macro / .endm blocks.  \u and
-    // \U are UCN prefix attempts, so they still get the malformed-UCN
-    // diagnostic; for any other letter, underscore, or high-byte start,
-    // treat as an assembly-style \name identifier.
-    if (!cursor.AtEnd()) {
+Token Lexer::LexBackslash(Cursor cursor, std::optional<uint32_t> ucn) {
+  if (!ucn) {
+    // Keep GAS macro parameters such as \name, but never interpret a
+    // malformed \u, \U or \N{...} escape as an assembly identifier.
+    const bool named = StartsNamedEscape(cursor);
+    if (!cursor.AtEnd() && !named) {
       unsigned char first = *cursor.Current();
 
       if ((std::isalpha(first) && first != 'u' && first != 'U') ||
@@ -537,21 +502,15 @@ Token Lexer::LexBackslash(Cursor cursor, bool recognize_header_name) {
     }
 
     // Otherwise the stray backslash is a kUnknown token on its own.
-    if (diag_) diag_->Report(CurrentTokenLoc(), diag::err_malformed_ucn);
+    if (diag_) {
+      diag_->Report(CurrentTokenLoc(), named ? diag::err_invalid_named_ucn
+                                             : diag::err_malformed_ucn);
+    }
 
     return FinalizeToken(TokenKind::kUnknown, cursor);
   }
 
-  if (ucn.codepoint > 0x10FFFF) {
-    // A syntactically valid UCN whose value exceeds the Unicode range is
-    // diagnosed and swallowed without producing a token, matching clang.
-    if (diag_) diag_->Report(CurrentTokenLoc(), diag::err_ucn_invalid);
-
-    cursor_ = cursor;  // consume the entire UCN
-    return LexToken(recognize_header_name);
-  }
-
-  if (IsForbiddenUCNCodepoint(ucn.codepoint)) {
+  if (IsForbiddenUCNCodepoint(*ucn)) {
     if (diag_) {
       diag_->Report(CurrentTokenLoc(), diag::err_forbidden_ucn_codepoint);
     }
@@ -559,7 +518,7 @@ Token Lexer::LexBackslash(Cursor cursor, bool recognize_header_name) {
     return FinalizeToken(TokenKind::kUnknown, cursor);
   }
 
-  if (!IsIdentifierStart(ucn.codepoint)) {
+  if (!IsIdentifierStart(*ucn)) {
     if (diag_) {
       diag_->Report(CurrentTokenLoc(), diag::err_invalid_ucn_in_identifier);
     }
@@ -570,10 +529,8 @@ Token Lexer::LexBackslash(Cursor cursor, bool recognize_header_name) {
   return LexIdentifier(cursor, /*has_ucn=*/true);
 }
 
-Token Lexer::LexToken(bool recognize_header_name) {
-  Cursor lookahead = cursor_;
-  DecodedChar ch = lookahead.Next();
-
+Token Lexer::LexToken(Cursor lookahead, DecodedChar ch,
+                      bool recognize_header_name) {
   if (ch.IsEOF()) return EOFToken();
 
   // Invalid UTF-8 sequences are single-character tokens of kind kUnknown.
@@ -603,131 +560,10 @@ Token Lexer::LexToken(bool recognize_header_name) {
 
   if (IsDigit(cp) || cp == '.') return LexPPNumberOrPeriod(lookahead, cp);
 
-  if (cp == '\\') return LexBackslash(lookahead, recognize_header_name);
-
   if (IsIdentifierStart(cp)) return LexIdentifier(lookahead);
-  if (IsPunctuatorStart(cp)) return LexPunctuator(lookahead, cp);
+  if (cp < 256) return LexPunctuator(lookahead, cp);
 
   return FinalizeToken(TokenKind::kUnknown, lookahead);
-}
-
-//===----------------------------------------------------------------------===//
-// Version-control conflict marker recovery
-//===----------------------------------------------------------------------===//
-
-namespace {
-
-// Returns a pointer to the first byte of the line after the line containing
-// \p p (i.e. just past its terminating newline), or \p end at EOF.
-const char* NextLineStart(const char* p, const char* end) noexcept {
-  while (p < end && *p != '\n') {
-    if (*p == '\r') {
-      ++p;
-
-      if (p < end && *p == '\n') ++p;
-
-      return p;
-    }
-
-    ++p;
-  }
-
-  if (p < end) ++p;  // past the '\n'
-
-  return p;
-}
-
-// True if the line starting at \p p begins with \p marker (length \p len) and
-// is followed by horizontal whitespace, a newline, or EOF — i.e. it is a
-// conflict-marker line, not merely a prefix of one.
-bool LineIsMarker(const char* p, const char* end, const char* marker,
-                  std::size_t len) {
-  if (static_cast<std::size_t>(end - p) < len) return false;
-  if (std::memcmp(p, marker, len) != 0) return false;
-
-  char c = (p + len < end) ? p[len] : '\n';
-
-  return c == ' ' || c == '\t' || c == '\n' || c == '\r';
-}
-
-}  // namespace
-
-bool Lexer::ApplyConflictSkips() noexcept {
-  const char* p = cursor_.Current();
-
-  for (const auto& s : conflict_skips_) {
-    if (p >= s.start && p < s.end) {
-      cursor_.Advance(static_cast<std::size_t>(s.end - p));
-      token_flags_ |= TokenFlag::kLeadingSpace | TokenFlag::kStartOfLine;
-
-      return true;
-    }
-  }
-
-  return false;
-}
-
-bool Lexer::TryConflictMarker() {
-  const char* p = cursor_.Current();
-  const char* end = cursor_.End();
-
-  // diff3 / normal conflict start: "<<<<<<<" followed by space/newline.
-  if (LineIsMarker(p, end, "<<<<<<<", 7)) {
-    const char* after_start = NextLineStart(p, end);
-    const char* sep = nullptr;
-    const char* endmk = nullptr;
-
-    for (const char* l = after_start; l < end; l = NextLineStart(l, end)) {
-      if (sep == nullptr && (LineIsMarker(l, end, "|||||||", 7) ||
-                             LineIsMarker(l, end, "=======", 7))) {
-        sep = l;
-      }
-
-      if (LineIsMarker(l, end, ">>>>>>>", 7)) {
-        endmk = l;
-        break;
-      }
-    }
-
-    cursor_.Advance(static_cast<std::size_t>(after_start - p));
-
-    if (sep != nullptr && endmk != nullptr) {
-      conflict_skips_.push_back({sep, NextLineStart(endmk, end)});
-    }
-
-    return true;
-  }
-
-  // Perforce conflict start: ">>>> " (4 '>' then space).
-  if (end - p >= 5 && std::memcmp(p, ">>>>", 4) == 0 && p[4] == ' ') {
-    const char* after_start = NextLineStart(p, end);
-    const char* sep = nullptr;
-    const char* endmk = nullptr;
-
-    for (const char* l = after_start; l < end; l = NextLineStart(l, end)) {
-      if (sep == nullptr && end - l >= 5 && std::memcmp(l, "====", 4) == 0 &&
-          l[4] == ' ') {
-        sep = l;
-      }
-
-      if (LineIsMarker(l, end, "<<<<", 4)) {
-        endmk = l;
-        break;
-      }
-    }
-
-    cursor_.Advance(static_cast<std::size_t>(after_start - p));
-
-    if (sep != nullptr) {
-      const char* stop = (endmk != nullptr) ? NextLineStart(endmk, end) : end;
-      conflict_skips_.push_back({sep, stop});
-    }
-
-    // No separator: just consume the start marker line; the rest is kept.
-    return true;
-  }
-
-  return false;
 }
 
 }  // namespace bcc

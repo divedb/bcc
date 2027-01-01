@@ -399,6 +399,83 @@ TEST_F(LexerTest, UcnIdentifierDeclaration) {
               {TokenKind::kEOF, "", 21, false, false, false});
 }
 
+TEST_F(LexerTest, OutOfRangeUcnDoesNotAliasCursorSentinels) {
+  auto lexer = Lex("\\UFFFFFFFE\\UFFFFFFFFz");
+  ExpectToken(lexer.NextToken(),
+              {TokenKind::kIdentifier, "z", 20, true, false, false});
+  EXPECT_TRUE(lexer.NextToken().IsEOF());
+}
+
+TEST_F(LexerTest, RejectedUcnDoesNotMarkPreviousIdentifier) {
+  auto lexer = Lex("x\\u0040a\\u00E9");
+  Token first = lexer.NextToken();
+  EXPECT_EQ(first.GetLexeme(), "x");
+  EXPECT_FALSE(first.HasUCN());
+  EXPECT_TRUE(lexer.NextToken().IsUnknown());
+  EXPECT_TRUE(lexer.NextToken().HasUCN());
+}
+
+TEST_F(LexerTest, RepeatedInvalidUcnRecovery) {
+  std::string input;
+  for (int i = 0; i < 50000; ++i) input += "\\U00110000";
+  input += 'z';
+  auto lexer = Lex(input);
+  ExpectToken(lexer.NextToken(),
+              {TokenKind::kIdentifier, "z", 500000, true, false, false});
+}
+
+TEST_F(LexerTest, NullAfterSpliceSeparatesIdentifiers) {
+  auto lexer = Lex(MakeBytes({'x', '\\', '\n', '\0', 'y'}));
+  ExpectToken(lexer.NextToken(),
+              {TokenKind::kIdentifier, "x", 0, true, false, false});
+  ExpectToken(lexer.NextToken(),
+              {TokenKind::kIdentifier, "y", 4, false, true, false});
+}
+
+TEST_F(LexerTest, ConsecutiveConflictBlocksKeepFirstBranches) {
+  auto lexer =
+      Lex("<<<<<<< ours\na\n=======\nb\n>>>>>>> theirs\n"
+          ">>>> ours\nc\n==== theirs\nd\n<<<<\ne");
+  for (auto name : {"a", "c", "e"}) {
+    Token token = lexer.NextToken();
+    EXPECT_EQ(token.GetLexeme(), name);
+    EXPECT_TRUE(token.IsStartOfLine());
+    if (token.GetLexeme() != "e")
+      EXPECT_TRUE(lexer.NextToken().Is(TokenKind::kNewLine));
+  }
+  EXPECT_TRUE(lexer.NextToken().IsEOF());
+}
+
+TEST_F(LexerTest, DelimitedAndNamedUcns) {
+  auto lexer =
+      Lex("\\u{0000000000FD}a\\N{GREEK CAPITAL LETTER ALPHA} "
+          "\\N{LATIN CAPITAL LETTER A WITH GRAVE}");
+  Token first = lexer.NextToken();
+  EXPECT_TRUE(first.IsIdentifier());
+  EXPECT_TRUE(first.HasUCN());
+  EXPECT_EQ(first.GetSpelling(),
+            "\\u{0000000000FD}a\\N{GREEK CAPITAL LETTER ALPHA}");
+  EXPECT_TRUE(lexer.NextToken().Is(TokenKind::kWhitespace));
+  EXPECT_TRUE(lexer.NextToken().HasUCN());
+  EXPECT_TRUE(lexer.NextToken().IsEOF());
+}
+
+TEST_F(LexerTest, MalformedUcnsDoNotBecomeAssemblyParameters) {
+  for (auto input :
+       {"\\N{BAD NAME}", "\\N{}", "\\N{UNFINISHED", "\\u{}", "\\u{1xz}"}) {
+    auto lexer = Lex(input);
+    EXPECT_TRUE(lexer.NextToken().IsUnknown()) << input;
+  }
+  auto lexer = Lex("\\Name");
+  EXPECT_EQ(lexer.NextToken().GetLexeme(), "\\Name");
+}
+
+TEST_F(LexerTest, DelimitedUcnOverflowDoesNotWrap) {
+  auto lexer = Lex("\\u{1000000FD}z");
+  EXPECT_EQ(lexer.NextToken().GetLexeme(), "z");
+  EXPECT_TRUE(lexer.NextToken().IsEOF());
+}
+
 TEST_F(LexerTest, PartialUcnAtTokenStart) {
   auto lexer = Lex("\\uQQQQ");
   ExpectToken(lexer.NextToken(),
@@ -447,8 +524,8 @@ TEST_F(LexerTest, UnterminatedBlockComment) {
   auto lexer = Lex("/* unterminated");
 
   constexpr ExpectedToken kExpected[] = {
-      {TokenKind::kUnknown, "/* unterminated", 0, true, false, false},
-      {TokenKind::kEOF, "", 15, false, false, false},
+      {TokenKind::kComment, "/* unterminated", 0, true, false, false},
+      {TokenKind::kEOF, "", 15, true, true, false},
   };
 
   for (const auto& expected : kExpected) {
@@ -625,6 +702,29 @@ TEST_F(LexerTest, NewlineInsideCharLiteral) {
 }
 
 //=== Punctuator tests ===//
+
+TEST_F(LexerTest, DigraphsPreserveSpellingAndUseLongestMatch) {
+  auto lexer = Lex("<::><%%>%:%:%:%");
+  constexpr ExpectedToken expected[] = {
+      {TokenKind::kLSquare, "<:", 0, true, false, false},
+      {TokenKind::kRSquare, ":>", 2, false, false, false},
+      {TokenKind::kLBrace, "<%", 4, false, false, false},
+      {TokenKind::kRBrace, "%>", 6, false, false, false},
+      {TokenKind::kHashHash, "%:%:", 8, false, false, false},
+      {TokenKind::kHash, "%:", 12, false, false, false},
+      {TokenKind::kPercent, "%", 14, false, false, false},
+      {TokenKind::kEOF, "", 15, false, false, false},
+  };
+  for (const auto& token : expected) ExpectToken(lexer.NextToken(), token);
+}
+
+TEST_F(LexerTest, SplicedDigraphUsesLongestMatch) {
+  auto lexer = Lex("%:\\\n%:");
+  Token token = lexer.NextToken();
+  ExpectToken(token, {TokenKind::kHashHash, "%:\\\n%:", 0, true, false, true});
+  EXPECT_EQ(token.GetSpelling(), "%:%:");
+  EXPECT_TRUE(lexer.NextToken().IsEOF());
+}
 
 TEST_F(LexerTest, LongestPunctuatorMatchWithUnknownFallback) {
   auto lexer = Lex(">>=>>...##@");

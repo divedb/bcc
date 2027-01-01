@@ -203,7 +203,7 @@ class TextPrinter {
     } else if (line < line_) {
       os_ << '\n';
       if (!no_markers_) LineMarker(line, file);
-    } else if (tok.HasLeadingSpace()) {
+    } else if (tok.HasLeadingSpace() || bcc::WouldFormDigraph(previous_, tok)) {
       os_ << ' ';
     }
 
@@ -217,6 +217,7 @@ class TextPrinter {
     } else {
       os_ << tok.GetSpelling(storage);
     }
+    previous_ = tok;
     line_ = line;
     file_ = file;
     first_ = false;
@@ -294,6 +295,7 @@ class TextPrinter {
 
   bcc::SourceManager& sm_;
   std::ostream& os_;
+  bcc::Token previous_;
   unsigned line_ = 0;
   std::string file_;
   bool first_ = true;

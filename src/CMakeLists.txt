@@ -16,15 +16,28 @@ bcc_cc_library(
   DEPS bcc::support
 )
 
+find_package(Python3 3.6 REQUIRED COMPONENTS Interpreter)
+set(unicode_names "${CMAKE_CURRENT_BINARY_DIR}/unicode_names.inc")
+add_custom_command(
+  OUTPUT "${unicode_names}"
+  COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/tools/generate_unicode_names.py" "${unicode_names}"
+  DEPENDS "${PROJECT_SOURCE_DIR}/tools/generate_unicode_names.py"
+  VERBATIM
+)
+
 bcc_cc_library(
   NAME lex
   SRCS
+    "${unicode_names}"
+    lex/ucn.cc
+    lex/conflict_marker.cc
     lex/cursor.cc
     lex/lexer.cc
     lex/literal_support.cc
     lex/numeric_literal.cc
   DEPS bcc::basic
 )
+target_include_directories(bcc_lex PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 
 bcc_cc_library(
   NAME pp

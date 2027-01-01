@@ -15,6 +15,7 @@
 #include "bcc/lex/token.hh"
 #include "bcc/lex/token_kind.hh"
 #include "bcc/pp/header_search.hh"
+#include "bcc/pp/macro_print.hh"
 #include "bcc/pp/preprocessor.hh"
 #include "gtest/gtest.h"
 
@@ -161,6 +162,7 @@ struct BccResult {
 // first character of the next forms a longer punctuator, or when two
 // identifier/number characters meet.
 static bool WouldMerge(const Token& prev, const Token& next) {
+  if (WouldFormDigraph(prev, next)) return true;
   std::string prev_storage, next_storage;
   auto prev_spelling = prev.GetSpelling(prev_storage);
   auto next_spelling = next.GetSpelling(next_storage);
@@ -169,8 +171,10 @@ static bool WouldMerge(const Token& prev, const Token& next) {
   char p = prev_spelling.back();
   char n = next_spelling.front();
 
-  // Two identifier/number characters -> a longer identifier/number.
-  if ((std::isalnum(static_cast<unsigned char>(p)) || p == '_') &&
+  // A rejected escape can end in a digit without being a number.
+  if ((prev.IsIdentifier() || IsKeywordKind(prev.GetKind()) ||
+       prev.Is(TokenKind::kNumericConstant)) &&
+      (std::isalnum(static_cast<unsigned char>(p)) || p == '_') &&
       (std::isalnum(static_cast<unsigned char>(n)) || n == '_'))
     return true;
 

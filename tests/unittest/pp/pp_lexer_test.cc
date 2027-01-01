@@ -2,6 +2,7 @@
 
 #include <string_view>
 
+#include "bcc/basic/diagnostic.hh"
 #include "bcc/basic/file_manager.hh"
 #include "bcc/basic/source_manager.hh"
 #include "bcc/lex/token_kind.hh"
@@ -46,6 +47,17 @@ TEST_F(PPLexerTest, DropsWhitespaceCommentsAndNewlinesOutsideDirectives) {
     EXPECT_EQ(t.IsStartOfLine(), e.start_of_line) << e.lexeme;
     EXPECT_EQ(t.HasLeadingSpace(), e.leading_space) << e.lexeme;
   }
+}
+
+TEST_F(PPLexerTest, DiagnosesAndDropsUnterminatedBlockComment) {
+  DiagnosticsEngine diags(nullptr, &sm_);
+  FileID fid = sm_.CreateFileID("test.c", "x /* unfinished\ncomment");
+  PPLexer pp(sm_, fid, &diags);
+
+  EXPECT_EQ(pp.Lex().GetLexeme(), "x");
+  EXPECT_TRUE(pp.Lex().IsEOF());
+  EXPECT_TRUE(pp.Lex().IsEOF());
+  EXPECT_EQ(diags.NumErrors(), 1u);
 }
 
 TEST_F(PPLexerTest, EmitsEodAtNewlineWhileParsingDirective) {

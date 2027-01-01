@@ -9,6 +9,27 @@
 
 namespace bcc {
 
+bool WouldFormDigraph(const Token& prev, const Token& next) {
+  if (!prev.IsOneOf(TokenKind::kLess, TokenKind::kColon, TokenKind::kPercent,
+                    TokenKind::kHash))
+    return false;
+
+  std::string storage;
+  auto right = next.GetSpelling(storage);
+  switch (prev.GetKind()) {
+    case TokenKind::kLess:
+      return right.starts_with(':') || right.starts_with('%');
+    case TokenKind::kColon:
+      return right.starts_with('>');
+    case TokenKind::kPercent:
+      return right.starts_with(':') || right.starts_with('>');
+    case TokenKind::kHash:
+      return right.starts_with("%:") && prev.GetSpelling(storage) == "%:";
+    default:
+      return false;
+  }
+}
+
 std::string FormatMacroDefine(const IdentifierInfo& name, const MacroInfo& macro) {
   std::string out = "#define ";
   out += name.GetName();

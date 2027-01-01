@@ -123,10 +123,15 @@ constexpr bool InRange(std::span<const CodePointRange> ranges, uint32_t c) {
 }  // namespace detail
 
 constexpr bool IsIdentifierStart(uint32_t c) {
+  if (c < 128) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           c == '_' || c == '$';
+  }
   return detail::InRange(kIdentStartRanges, c);
 }
 
 constexpr bool IsIdentifierContinue(uint32_t c) {
+  if (c < 128) return (c >= '0' && c <= '9') || IsIdentifierStart(c);
   return IsIdentifierStart(c) || detail::InRange(kIdentContinueRanges, c);
 }
 

@@ -11,11 +11,12 @@ DIAG(err_unterminated_block_comment, kError, "", "unterminated /* comment */")
 DIAG(err_unterminated_string_literal, kError, "", "unterminated string literal")
 DIAG(err_unterminated_char_constant, kError, "",
      "unterminated character constant")
-DIAG(err_malformed_ucn, kError, "",
-     "incomplete universal character name; expected "
-     "\\u<4 hex digits> or \\U<8 hex digits>")
+DIAG(err_malformed_ucn, kError, "", "incomplete or malformed universal character name")
+DIAG(err_invalid_named_ucn, kError, "", "invalid or incomplete Unicode character name")
 DIAG(err_forbidden_ucn_codepoint, kError, "",
-     "universal character name refers to a disallowed control character")
+     "character cannot be specified by a universal character name")
+DIAG(err_invalid_ucn_continuation, kError, "",
+     "universal character name not allowed in an identifier")
 DIAG(err_invalid_ucn_in_identifier, kError, "",
      "universal character name cannot begin an identifier")
 DIAG(err_ucn_invalid, kError, "", "invalid universal character")

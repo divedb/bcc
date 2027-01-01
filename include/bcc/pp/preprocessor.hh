@@ -479,6 +479,7 @@ class Preprocessor {
   HeaderSearch& header_search_;
   std::unique_ptr<PPCallbacks> callbacks_;
   IdentifierTable identifiers_;
+  std::unordered_map<std::string, IdentifierInfo*> ucn_bindings_;
   ScratchBuffer scratch_;
 
   //===--------------------------------------------------------------------===//

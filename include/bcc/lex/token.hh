@@ -5,6 +5,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 
 #include "bcc/basic/source_location.hh"
 #include "bcc/common/string_util.hh"
@@ -23,7 +24,7 @@ enum class TokenFlag : uint16_t {
   kLeadingSpace = 0x02,   ///< Whitespace exists before this token.
   kDisableExpand = 0x04,  ///< This identifier may never be macro expanded.
   kNeedsCleaning = 0x08,  ///< Contained an escaped newline.
-  kHasUCN = 0x10,         ///< Contained a \uXXXX or \UXXXXXXXX escape.
+  kHasUCN = 0x10,         ///< Contained a universal character name.
   kIsReinjected = 0x20,   ///< Lexed from the text of a ## concatenation.
   kStringifiedInMacro = 0x40,  ///< Produced by the # (stringize) operator.
   kIgnoredComma = 0x80,        ///< Comma inside a macro argument's parens or
@@ -165,6 +166,7 @@ class Token {
   ///
   /// \return The interned identifier information for this token, or nullptr.
   IdentifierInfo* GetIdentifierInfo() const noexcept {
+    if (ptr_tag_ == PtrTag::kUCN) return ucn_->second;
     return ptr_tag_ == PtrTag::kIdentifier ? ident_ : nullptr;
   }
 
@@ -178,6 +180,7 @@ class Token {
   /// \note For file-buffered tokens the raw bytes remain reachable through
   ///       \p GetLocation() and GetLength() via the SourceManager.
   std::string_view GetLexeme() const noexcept {
+    if (ptr_tag_ == PtrTag::kUCN) return ucn_->first;
     if (ptr_tag_ == PtrTag::kIdentifier) return ident_->GetName();
 
     return data_ != nullptr ? std::string_view{data_, length_}
@@ -190,9 +193,7 @@ class Token {
   /// \return A view into the identifier table, source buffer or \p storage.
   ///         A view into \p storage expires on modification or destruction.
   std::string_view GetSpelling(std::string& storage) const {
-    if (auto* info = GetIdentifierInfo()) return info->GetName();
-
-    if (!NeedsCleaning()) return GetLexeme();
+    if (ptr_tag_ != PtrTag::kLexeme || !NeedsCleaning()) return GetLexeme();
 
     storage = RemoveLineSplices(GetLexeme());
 
@@ -203,9 +204,8 @@ class Token {
   ///
   /// \return The spelling with line splices removed.
   std::string GetSpelling() const {
-    if (auto* info = GetIdentifierInfo()) return std::string(info->GetName());
-
-    if (!NeedsCleaning()) return std::string(GetLexeme());
+    if (ptr_tag_ != PtrTag::kLexeme || !NeedsCleaning())
+      return std::string(GetLexeme());
 
     return RemoveLineSplices(GetLexeme());
   }
@@ -282,17 +282,29 @@ class Token {
     kind_ = info.GetTokenKind();
   }
 
+  // Borrow a stable entry from the preprocessor. # and ## need the original
+  // spelling while macro lookup needs the decoded identifier identity.
+  using UCNBinding = std::pair<const std::string, IdentifierInfo*>;
+  void BindUCN(const UCNBinding& binding) noexcept {
+    assert(IsIdentifier() && HasUCN() && ptr_tag_ == PtrTag::kLexeme);
+    ucn_ = &binding;
+    ptr_tag_ = PtrTag::kUCN;
+    kind_ = binding.second->GetTokenKind();
+  }
+
   /// \brief Discriminates the union pointer; kept independent of mutable
   ///        flags and keyword promotion.
   enum class PtrTag : uint8_t {
     kLexeme,      ///< data_: buffer bytes (literals, punctuators,
                   ///< unresolved identifiers)
+    kUCN,         ///< ucn_: escaped spelling and decoded identifier
     kIdentifier,  ///< ident_: interned name (resolved identifiers, keywords)
   };
 
   union {
     const char* data_ = nullptr;
     IdentifierInfo* ident_;
+    const UCNBinding* ucn_;
   };
 
   SourceLocation loc_;

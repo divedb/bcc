@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 #include "bcc/basic/file_id.hh"
@@ -37,7 +38,7 @@ class Lexer {
   ///              structured diagnostics for malformed input instead of
   ///              silently returning kUnknown tokens.
   explicit Lexer(SourceManager& sm, FileID fid,
-                         DiagnosticsEngine* diag = nullptr);
+                 DiagnosticsEngine* diag = nullptr);
 
   Lexer(const Lexer&) = delete;
   Lexer& operator=(const Lexer&) = delete;
@@ -82,7 +83,7 @@ class Lexer {
   ///        below. The scanners are deliberately not noexcept: they may
   ///        report diagnostics, which is not a noexcept operation.
   /// @{
-  Token LexToken(bool recognize_header_name);
+  Token LexToken(Cursor lookahead, DecodedChar ch, bool recognize_header_name);
   Token LexHeaderNameBody(Cursor cursor, char close);
   Token LexNumericConstant(Cursor cursor);
   Token LexPPNumberOrPeriod(Cursor cursor, uint32_t lead);
@@ -98,9 +99,8 @@ class Lexer {
 
   /// \brief Scans a token starting with a backslash: a \uXXXX / \UXXXXXXXX
   ///        UCN that may begin an identifier, a GAS \name parameter, or a
-  ///        stray backslash. An out-of-range UCN is swallowed whole and the
-  ///        scan restarts at what follows it.
-  Token LexBackslash(Cursor cursor, bool recognize_header_name);
+  ///        stray backslash. Lex has already skipped out-of-range UCNs.
+  Token LexBackslash(Cursor cursor, std::optional<uint32_t> ucn);
   /// @}
 
   Token EOFToken() noexcept;

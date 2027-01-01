@@ -6,6 +6,10 @@ namespace bcc {
 
 class IdentifierInfo;
 class MacroInfo;
+class Token;
+
+/// Whether printing two tokens without a separator would form a digraph.
+bool WouldFormDigraph(const Token& prev, const Token& next);
 
 /// \brief Reconstructs the `#define` source text for \p macro (named \p name).
 ///

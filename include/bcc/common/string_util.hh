@@ -108,8 +108,17 @@ inline std::string RemoveLineSplices(std::string_view raw) {
       out += *p++;
     }
   }
-  
+
   return out;
+}
+
+/// \brief The largest Unicode code point (U+10FFFF).
+inline constexpr uint32_t kMaxCodePoint = 0x10FFFF;
+
+/// \brief True if \p cp is a Unicode scalar value: at most U+10FFFF and not
+///        a surrogate, which AppendUtf8 requires.
+constexpr bool IsScalarValue(uint32_t cp) noexcept {
+  return cp <= kMaxCodePoint && (cp < 0xD800 || cp > 0xDFFF);
 }
 
 /// \brief Appends the UTF-8 encoding of codepoint \p cp to \p out.
@@ -134,47 +143,12 @@ inline void AppendUtf8(uint32_t cp, std::string& out) {
   }
 }
 
-/// \brief Decodes \uXXXX and \UXXXXXXXX universal-character-names in an
-///        identifier's spelling to their UTF-8 encoding, matching how Clang
-///        prints identifiers in -E output.
+/// \brief Decodes the universal character names in an identifier spelling.
 ///
-/// Other backslash sequences are left untouched.
-///
-/// \param s The identifier's raw spelling.
-/// \return  A copy of \p s with all UCNs replaced by their UTF-8 encoding.
-inline std::string DecodeIdentifierUCNs(std::string_view s) {
-  std::string out;
-  out.reserve(s.size());
-
-  for (std::size_t i = 0; i < s.size();) {
-    if (s[i] == '\\' && i + 1 < s.size() &&
-        (s[i + 1] == 'u' || s[i + 1] == 'U')) {
-      int digits = (s[i + 1] == 'u') ? 4 : 8;
-      std::size_t j = i + 2;
-      uint32_t cp = 0;
-      bool ok = true;
-
-      for (int k = 0; k < digits; ++k) {
-        if (j + k >= s.size() ||
-            !IsHexDigit(static_cast<unsigned char>(s[j + k]))) {
-          ok = false;
-          break;
-        }
-
-        cp = (cp << 4) + HexDigitValue(static_cast<unsigned char>(s[j + k]));
-      }
-
-      if (ok) {
-        AppendUtf8(cp, out);
-        i = j + digits;
-        continue;
-      }
-    }
-
-    out += s[i++];
-  }
-
-  return out;
-}
+/// \param spelling The identifier's logical spelling (line splices removed).
+/// \return         A copy of \p spelling with each universal character name
+///                 replaced by its UTF-8 encoding; other backslash sequences
+///                 are left untouched.
+std::string DecodeIdentifierUCNs(std::string_view spelling);
 
 }  // namespace bcc

@@ -29,3 +29,17 @@ set_tests_properties(tools.dependencies PROPERTIES PASS_REGULAR_EXPRESSION "cust
 add_test(NAME tools.user-dependencies COMMAND bcc-cpp -MM -MT custom -Iinc input.c)
 set_tests_properties(tools.user-dependencies PROPERTIES
   PASS_REGULAR_EXPRESSION "custom: input.c" FAIL_REGULAR_EXPRESSION "value.h")
+
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/digraph.c"
+  "%:define ID(x) x\nID(<): ID(<)% ID(:)> ID(%)> ID(%): ID(%:)%:\n")
+add_test(NAME tools.digraph-spacing COMMAND bcc-cpp -E -P digraph.c)
+set_tests_properties(tools.digraph-spacing PROPERTIES
+  PASS_REGULAR_EXPRESSION "< : < % : > % > % : %: %:")
+
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/ucn.c" [=[
+int \N{LATIN CAPITAL LETTER A WITH GRAVE} = 2;
+int main(void) { int 字 = À; return \u5B57; }
+]=])
+add_test(NAME tools.ucn-ir COMMAND bcc-cc1 -emit-ir ucn.c)
+set_tests_properties(tools.ucn-ir PROPERTIES
+  PASS_REGULAR_EXPRESSION [=[@"\\C3\\80" = global i32 2]=])

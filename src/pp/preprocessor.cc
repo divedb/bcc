@@ -382,6 +382,13 @@ IdentifierInfo* Preprocessor::ResolveIdentifier(Token& tok) {
   if (auto* info = tok.GetIdentifierInfo()) return info;
 
   std::string storage;
+  if (tok.HasUCN()) {
+    auto [it, inserted] = ucn_bindings_.try_emplace(tok.GetSpelling());
+    if (inserted) it->second = &identifiers_.Get(DecodeIdentifierUCNs(it->first));
+    tok.BindUCN(*it);
+    return it->second;
+  }
+
   auto& info = identifiers_.Get(tok.GetSpelling(storage));
   tok.BindIdentifier(info);
   return &info;

@@ -776,6 +776,103 @@ TEST_F(PreprocessorTest, GNUCommaVaArgs_OnlyEmptyVariadicElidesComma) {
   EXPECT_EQ(spellings[7], "]");
 }
 
+TEST_F(PreprocessorTest, EquivalentUcnSpellingsShareMacroIdentity) {
+  CreateFile(
+      "#define a\\u00FD(x) x\n"
+      "a\\U000000FD(1) aý(2) a\\u{FD}(3)\n"
+      "a\\N{LATIN SMALL LETTER Y WITH ACUTE}(4)\n"
+      "#undef aý\n"
+      "a\\u00FD aý\n");
+  Preprocessor pp(sm_, diags_, hs_);
+  pp.EnterMainFile();
+  for (auto expected : {"1", "2", "3", "4"})
+    EXPECT_EQ(pp.Lex().GetLexeme(), expected);
+  Token escaped = pp.Lex();
+  Token utf8 = pp.Lex();
+  ASSERT_NE(escaped.GetIdentifierInfo(), nullptr);
+  EXPECT_EQ(escaped.GetIdentifierInfo(), utf8.GetIdentifierInfo());
+  EXPECT_EQ(escaped.GetIdentifierInfo()->GetName(), "aý");
+  EXPECT_EQ(escaped.GetSpelling(), "a\\u00FD");
+  EXPECT_TRUE(pp.Lex().IsEOF());
+  EXPECT_EQ(diags_.NumErrors(), 0u);
+}
+
+TEST_F(PreprocessorTest, UcnStringificationAndPasting) {
+  CreateFile(
+      "#define STR(x) #x\n"
+      "#define CAT(x,y) x##y\n"
+      "#define aÀ 42\n"
+      "STR(\\u00FD) STR(\\u{FD}) CAT(a,\\N{LATIN CAPITAL LETTER A WITH "
+      "GRAVE})\n"
+      "\\N{LATIN CAPITAL LETTER A WITH GR\\\nAVE}\n");
+  Preprocessor pp(sm_, diags_, hs_);
+  pp.EnterMainFile();
+  EXPECT_EQ(pp.Lex().GetLexeme(), "\"\\u00FD\"");
+  EXPECT_EQ(pp.Lex().GetLexeme(), "\"\\u{FD}\"");
+  EXPECT_EQ(pp.Lex().GetLexeme(), "42");
+  Token spliced = pp.Lex();
+  ASSERT_NE(spliced.GetIdentifierInfo(), nullptr);
+  EXPECT_EQ(spliced.GetIdentifierInfo()->GetName(), "À");
+  EXPECT_TRUE(pp.Lex().IsEOF());
+  EXPECT_EQ(diags_.NumErrors(), 0u);
+}
+
+TEST_F(PreprocessorTest, InvalidNamedEscapeCannotDefineBackslashN) {
+  CreateFile(
+      "#define \\N{NOTATHING}\nint \\N{LATIN CAPITAL LETTER A WITH GRAVE};");
+  Preprocessor pp(sm_, diags_, hs_);
+  pp.EnterMainFile();
+  EXPECT_EQ(pp.Lex().GetLexeme(), "int");
+  Token name = pp.Lex();
+  ASSERT_NE(name.GetIdentifierInfo(), nullptr);
+  EXPECT_EQ(name.GetIdentifierInfo()->GetName(), "À");
+  EXPECT_EQ(pp.Lex().GetLexeme(), ";");
+  EXPECT_TRUE(pp.Lex().IsEOF());
+  EXPECT_TRUE(diags_.HasErrors());
+}
+
+TEST_F(PreprocessorTest, NamedCjkAndUtf8MacroParameter) {
+  CreateFile("#define F(字) \\N{CJK UNIFIED IDEOGRAPH-5B57}\nF(17)");
+  Preprocessor pp(sm_, diags_, hs_);
+  pp.EnterMainFile();
+  EXPECT_EQ(pp.Lex().GetLexeme(), "17");
+  EXPECT_TRUE(pp.Lex().IsEOF());
+  EXPECT_EQ(diags_.NumErrors(), 0u);
+}
+
+TEST_F(PreprocessorTest, InvalidUcnContinuationIsDiagnosedAndPreserved) {
+  CreateFile("a\\uFFFF a\\u0024 $");
+  Preprocessor pp(sm_, diags_, hs_);
+  pp.EnterMainFile();
+  Token name = pp.Lex();
+  EXPECT_TRUE(name.IsIdentifier());
+  EXPECT_EQ(name.GetSpelling(), "a\\uFFFF");
+  EXPECT_EQ(pp.Lex().GetLexeme(), "a");
+  EXPECT_TRUE(pp.Lex().IsUnknown());
+  EXPECT_TRUE(pp.Lex().IsIdentifier());
+  EXPECT_TRUE(pp.Lex().IsEOF());
+  EXPECT_EQ(diags_.NumErrors(), 2u);
+}
+
+TEST_F(PreprocessorTest, DigraphDirectivesAndMacroOperators) {
+  CreateFile("%:define STR(x) %:x\n"
+             "%:define CAT(a,b) a %:%: b\n"
+             "%:if 0\n"
+             "ignored\n"
+             "%:else\n"
+             "STR(a<:0:>) CAT(hel,lo) CAT(<,:)\n"
+             "%:endif\n");
+  Preprocessor pp(sm_, diags_, hs_);
+  pp.EnterMainFile();
+
+  EXPECT_EQ(pp.Lex().GetLexeme(), "\"a<:0:>\"");
+  EXPECT_EQ(pp.Lex().GetLexeme(), "hello");
+  Token bracket = pp.Lex();
+  EXPECT_EQ(bracket.GetKind(), TokenKind::kLSquare);
+  EXPECT_EQ(bracket.GetLexeme(), "<:");
+  EXPECT_TRUE(pp.Lex().IsEOF());
+}
+
 TEST_F(PreprocessorTest, DefineDirective_FunctionLikeMacro_Stringify) {
   Preprocessor pp(sm_, diags_, hs_);
   CreateFile("#define STRINGIFY(x) #x\n"
